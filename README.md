@@ -4,7 +4,7 @@ Check unread Outlook emails, Teams chats, and your next meeting from the termina
 
 ## What blick is
 
-blick replaces as much day-to-day Outlook and Teams usage as fits the keyboard. The aperture is deliberately narrow: it surfaces the things that need action right now — unread mail, unread chats, the meeting that's about to start — and gives you keyboard verbs to reply, mark read, compose, or join. It is not where you go to search history, organize folders, browse Teams channels, or take a call. Teams stays the place for calls and meetings, permanently.
+blick replaces as much day-to-day Outlook and Teams usage as fits the keyboard. The aperture is deliberately narrow: it surfaces the things that need action right now (unread mail, unread chats, the meeting that's about to start) and gives you keyboard verbs to reply, mark read, compose, or join. It is not where you go to search history, organize folders, browse Teams channels, or take a call. Teams stays the place for calls and meetings, permanently.
 
 Unread mail means the Inbox folder, the same count Outlook badges. Junk Email, Deleted Items, and anything a rule filed elsewhere stay out of the queue. `search` still covers the whole mailbox so a legitimate message that landed in Junk can be found; those hits carry a `[junk]` marker, render links as text only, and refuse to save or open attachments, the same restrictions Outlook puts on that folder.
 
@@ -101,7 +101,7 @@ EOF
 
 ### Admin Consent
 
-By default, none of these Graph permissions require admin consent — they are all user-consentable, including the Chat scopes. Some tenants tighten the default and require admin consent for one or more of these; if yours does, ask your IT admin to grant consent:
+By default, none of these Graph permissions require admin consent: all of them, including the Chat scopes, are user-consentable. Some tenants tighten the default and require admin consent for one or more of these; if yours does, ask your IT admin to grant consent:
 
 ```bash
 az ad app permission admin-consent --id YOUR_CLIENT_ID
@@ -148,7 +148,7 @@ blick> x
   All marked as read.
 ```
 
-Each short command has a full-word equivalent — `reply 1`, `done 5`, `refresh`, `exit`, `quit`, `help`, `today`. Type `h` (or `help`) at the prompt for the full reference.
+Each short command has a full-word equivalent: `reply 1`, `done 5`, `refresh`, `exit`, `quit`, `help`, `today`. Type `h` (or `help`) at the prompt for the full reference.
 
 `t` (or `today`) shows the full calendar for the day, with past events dimmed and the current event highlighted:
 
@@ -169,10 +169,10 @@ The same view is available inside the REPL by typing `today`.
 
 ## Files
 
-- `~/.config/blick/config.json` — client ID, tenant ID, and feature flags
-- `~/.config/blick/token.json` — cached OAuth token (auto-created), encrypted at rest where the platform keeps a key that survives a reboot, plaintext at mode 0600 otherwise
-- `~/.config/blick/contacts.json` — address book, encrypted the same way; `blick contacts edit` opens it in `$VISUAL`, or `$EDITOR`, and seals what you save
-- `~/.config/blick/drafts/` — a message saved here if a send fails, plaintext so you can reopen and resend it
+- `~/.config/blick/config.json`: client ID, tenant ID, and feature flags
+- `~/.config/blick/token.json`: cached OAuth token (auto-created), encrypted at rest where the platform keeps a key that survives a reboot, plaintext at mode 0600 otherwise
+- `~/.config/blick/contacts.json`: address book, encrypted the same way; `blick contacts edit` opens it in `$VISUAL`, or `$EDITOR`, and seals what you save
+- `~/.config/blick/drafts/`: a message saved here if a send fails, plaintext so you can reopen and resend it
 
 See [SECURITY.md](SECURITY.md) for how the encryption works on each platform and what happens where it is not available.
 
@@ -216,7 +216,7 @@ session expires; re-run the command (or drive it from cron) to refresh.
 
 ## Tray
 
-On Linux, `blick tray` puts the orb from the iOS app's icon in the desktop's top bar: blue when there is unread mail or chat, the same items the dashboard lists, and grey when there is nothing. Its menu shows the counts and the next meeting, and offers Open blick, which starts the dashboard in `$TERMINAL` (or `x-terminal-emulator` when that is unset), Join meeting when the next meeting has a Teams link, and Refresh. It checks again every two minutes.
+On Linux, `blick tray` puts the orb from the iOS app's icon in the desktop's top bar: blue when there is unread mail or chat, the same items the dashboard lists, and gray when there is nothing. Its menu shows the counts and the next meeting, and offers Open blick, which starts the dashboard in `$TERMINAL` (or `x-terminal-emulator` when that is unset), Join meeting when the next meeting has a Teams link, and Refresh. It checks again every two minutes.
 
 The tray signs in from the cached token alone, because it has no terminal to show a device code in. Run `blick` once in a terminal to sign in first. When the token is missing or refused, or Microsoft can't be reached, the orb fades and the menu says which, and the tray keeps retrying, so a sign-in made later in a terminal is picked up on the next check.
 
