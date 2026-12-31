@@ -1,3 +1,6 @@
+// Author: David M. Anderson
+// Built with AI assistance (Claude, Anthropic)
+
 package main
 
 import (
@@ -35,6 +38,10 @@ type calendarEvent struct {
 		DateTime string `json:"dateTime"`
 		TimeZone string `json:"timeZone"`
 	} `json:"end"`
+	IsCancelled    bool `json:"isCancelled"`
+	ResponseStatus struct {
+		Response string `json:"response"`
+	} `json:"responseStatus"`
 	IsOnlineMeeting bool `json:"isOnlineMeeting"`
 	IsAllDay        bool `json:"isAllDay"`
 	OnlineMeeting   struct {
@@ -61,6 +68,24 @@ func (e calendarEvent) toMeeting() Meeting {
 	}
 }
 
+const eventSelect = "subject,organizer,location,start,end,isOnlineMeeting,isAllDay,isCancelled,responseStatus,onlineMeeting"
+
+// attended reports whether the event is a meeting the user may still go to:
+// at a time of day, not cancelled and not declined.
+func (e calendarEvent) attended() bool {
+	return !e.IsAllDay && !e.IsCancelled && e.ResponseStatus.Response != "declined"
+}
+
+// coversDate reports whether an all-day meeting takes in the date of day.
+// Graph gives such an event from midnight to midnight UTC of its dates,
+// whatever zone they were booked in, so dates are compared rather than times.
+func (m Meeting) coversDate(day time.Time) bool {
+	date := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	return !m.Start.After(date) && m.End.After(date)
+}
+
+// NextMeeting returns the first meeting in the next 24 hours, one under way
+// included, that the user may still go to, or nil.
 func (g *GraphClient) NextMeeting() (*Meeting, error) {
 	now := time.Now()
 	endOfDay := now.Add(24 * time.Hour)
@@ -68,9 +93,9 @@ func (g *GraphClient) NextMeeting() (*Meeting, error) {
 	query := url.Values{
 		"startDateTime": {now.UTC().Format(time.RFC3339)},
 		"endDateTime":   {endOfDay.UTC().Format(time.RFC3339)},
-		"$top":          {"1"},
+		"$top":          {"25"},
 		"$orderby":      {"start/dateTime"},
-		"$select":       {"subject,organizer,location,start,end,isOnlineMeeting,isAllDay,onlineMeeting"},
+		"$select":       {eventSelect},
 	}
 
 	data, err := g.get("/me/calendarView", query)
@@ -86,16 +111,18 @@ func (g *GraphClient) NextMeeting() (*Meeting, error) {
 		return nil, err
 	}
 
-	if len(result.Value) == 0 {
-		return nil, nil
+	for _, e := range result.Value {
+		if e.attended() {
+			m := e.toMeeting()
+			return &m, nil
+		}
 	}
-
-	m := result.Value[0].toMeeting()
-	return &m, nil
+	return nil, nil
 }
 
 // TodaysMeetings returns every event on the user's calendar between local
-// midnight today and local midnight tomorrow, ordered by start time. Past,
+// midnight today and local midnight tomorrow, ordered by start time. An
+// all-day event is included on its own dates only. Past,
 // current, and upcoming events are all included — the caller decides how to
 // style them.
 func (g *GraphClient) TodaysMeetings() ([]Meeting, error) {
@@ -108,7 +135,7 @@ func (g *GraphClient) TodaysMeetings() ([]Meeting, error) {
 		"endDateTime":   {end.UTC().Format(time.RFC3339)},
 		"$orderby":      {"start/dateTime"},
 		"$top":          {"100"},
-		"$select":       {"subject,organizer,location,start,end,isOnlineMeeting,isAllDay,onlineMeeting"},
+		"$select":       {eventSelect},
 	}
 
 	data, err := g.get("/me/calendarView", query)
@@ -126,7 +153,11 @@ func (g *GraphClient) TodaysMeetings() ([]Meeting, error) {
 
 	meetings := make([]Meeting, 0, len(result.Value))
 	for _, e := range result.Value {
-		meetings = append(meetings, e.toMeeting())
+		m := e.toMeeting()
+		if m.IsAllDay && !m.coversDate(now) {
+			continue
+		}
+		meetings = append(meetings, m)
 	}
 	return meetings, nil
 }
