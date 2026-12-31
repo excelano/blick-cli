@@ -150,11 +150,32 @@ blick> x
 
 Each short command has a full-word equivalent: `reply 1`, `done 5`, `refresh`, `exit`, `quit`, `help`, `today`. Type `h` (or `help`) at the prompt for the full reference.
 
-`unmark 5` marks an email unread again after a mistaken `5d`. The dashboard lists the newest 10 unread emails, and `mail all` reloads it with all of them.
+### Marking, moving and undoing
+
+`unmark 5` marks an item unread again after a mistaken `5d`, and `flag 5` and `unflag 5` set and clear Outlook's follow-up flag, which the list shows as ⚑. All four verbs also take a group of the listed emails in place of the number:
+
+| Group | Emails |
+|---|---|
+| `done sender 5` | from the same address as email 5 |
+| `done subject 5` | with the same subject, replies and forwards included |
+| `done focused`, `done other` | in that half of Outlook's Focused Inbox |
+| `done notices` | cancellations and other people's answers to meetings, not invitations |
+| `done lists` | from mailing lists |
+| `done external` | from outside your own domain |
+
+`delete 5` moves an email to Deleted Items, and `move 5 <folder>` to any folder, one inside another as `Projects/Audit` where the name alone is not enough. `restore mail today` and `restore chat today` mark unread again everything from today that you have read. `undo` takes back the last of these changes, then the one before it, for as long as blick stays open.
+
+`thread 5` shows the email's whole conversation, newest first. `copy sender 5` puts the sender's address on the clipboard, and `copy chat 1` a chat's link; on Linux that needs `wl-clipboard` on Wayland or `xclip` on X11.
+
+### Drafts and refreshing
+
+The dashboard lists the newest 10 unread emails, and `mail all` reloads it with all of them.
 
 When a refresh fails, the dashboard keeps what it last loaded, says what it could not load, and marks the prompt until a refresh succeeds. When a send fails, the message is saved: `drafts` lists what is there, `drafts resume <id>` shows the text so you can add to it and send, and `drafts delete <id>` removes it. All three also work from the shell, as `blick drafts`.
 
-`t` (or `today`) shows the full calendar for the day, with past events dimmed and the current event highlighted:
+### Meetings
+
+`t` (or `today`) shows the full calendar for the day, with past events dimmed, the current event highlighted and overlapping ones marked:
 
 ```
 $ blick today
@@ -169,7 +190,9 @@ $ blick today
   4 events · 3h scheduled
 ```
 
-The same view is available inside the REPL by typing `today`.
+Inside blick, `today` also numbers the meetings `m1`, `m2` and on, for the verbs that take one. `conflicts` lists the overlapping meetings in pairs, and works from the shell too. `late m2` tells the organizer in a Teams chat that you are running a few minutes late.
+
+`accept m2`, `tentative m2` and `decline m2` answer that one meeting. `accept 5`, with the number of an invitation in the list, answers what the invitation is for, which can be a whole series. Either way the organizer is told and the invitation is marked read. These need the permission that `"enable_rsvp": true` asks for; see [Optional permissions](#optional-permissions).
 
 ## Files
 
@@ -195,16 +218,31 @@ Each is a delegated Microsoft Graph permission; [Admin Consent](#admin-consent) 
 | Chat.ReadWrite | Read/reply Teams chats |
 | Chat.Create | Start new 1:1 chats with address-book contacts |
 
+### Optional permissions
+
+Two features need more than the permissions above, so blick asks for them only when `config.json` turns the feature on:
+
+| Setting | Permission | What it does |
+|---|---|---|
+| `"enable_rsvp": true` | Calendars.ReadWrite, in place of Calendars.Read | `accept`, `tentative` and `decline` |
+| `"enable_ooo": true` | MailboxSettings.ReadWrite | `ooo on` and `ooo off` |
+
+After changing either one, run `blick logout` and then `blick`, and approve the new permission when you sign in.
+
 ## Presence
 
 Set your Teams status from the shell:
 
 ```bash
 blick presence busy       # available | busy | dnd | brb | away | offline
+blick presence busy 2h    # hold it for a time, from 5m to 24h
+blick dnd 30m             # Do Not Disturb for half an hour
 blick presence            # no argument reports your current status
+blick status set "Back at 3"   # the Teams status message; status clear removes it
+blick ooo on              # Outlook's automatic replies; ooo off stops them
 ```
 
-`p`/`presence` work the same way inside the dashboard REPL.
+All of them work the same way inside blick, where `p` is short for `presence`. `ooo on` keeps the reply text Outlook already has and shows it; see [Optional permissions](#optional-permissions) for the setting it needs.
 
 The mechanic is Graph's `setUserPreferredPresence` (the same override the
 Teams status picker writes), paired with a `setPresence` session so the
@@ -214,8 +252,7 @@ precedence over Teams' own session-level state.
 Microsoft presence is activity-driven. `busy`,
 `dnd`, `brb`, and `offline` hold as a solid status, but `available` will
 drift to "AvailableIdle" and eventually Away without an active client sending
-activity — a fire-and-forget CLI can't keep a clean green "Available" alive
-on its own. A manually set status also lapses after a few hours as its
+activity, which a command that runs and exits cannot do. A manually set status also lapses after a few hours as its
 session expires; re-run the command (or drive it from cron) to refresh.
 
 ## Tray

@@ -36,8 +36,6 @@ func TestParseCommand(t *testing.T) {
 		{"exit", "exit", -1},
 		{"h", "help", -1},
 		{"help", "help", -1},
-		{"t", "today", -1},
-		{"today", "today", -1},
 		{"j", "join", -1},
 		{"join", "join", -1},
 

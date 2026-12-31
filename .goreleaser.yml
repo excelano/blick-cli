@@ -63,6 +63,8 @@ nfpms:
     section: mail
     priority: optional
     bindir: /usr/bin
+    suggests:
+      - wl-clipboard | xclip
     replaces:
       - blick (<< 1.0.0)
     deb:

@@ -10,14 +10,21 @@ import (
 )
 
 type Meeting struct {
-	Subject   string
-	Organizer string
-	Location  string
-	Start     time.Time
-	End       time.Time
-	IsOnline  bool
-	IsAllDay  bool
-	JoinURL   string
+	ID             string
+	Subject        string
+	Organizer      string
+	OrganizerMail  string
+	Location       string
+	Start          time.Time
+	End            time.Time
+	IsOnline       bool
+	IsAllDay       bool
+	IsCancelled    bool
+	IsOrganizer    bool   // whether the user organizes it
+	Response       string // the user's answer, such as "accepted" or "declined"
+	JoinURL        string
+	ICalUID        string
+	SeriesMasterID string // set on one meeting of a series
 }
 
 // graphTime is a time of day in a named zone, the form Graph gives event times
@@ -37,10 +44,15 @@ func (t graphTime) time() time.Time {
 }
 
 type calendarEvent struct {
-	Subject   string `json:"subject"`
-	Organizer struct {
+	ID             string `json:"id"`
+	ICalUID        string `json:"iCalUId"`
+	SeriesMasterID string `json:"seriesMasterId"`
+	IsOrganizer    bool   `json:"isOrganizer"`
+	Subject        string `json:"subject"`
+	Organizer      struct {
 		EmailAddress struct {
-			Name string `json:"name"`
+			Name    string `json:"name"`
+			Address string `json:"address"`
 		} `json:"emailAddress"`
 	} `json:"organizer"`
 	Location struct {
@@ -61,24 +73,25 @@ type calendarEvent struct {
 
 func (e calendarEvent) toMeeting() Meeting {
 	return Meeting{
-		Subject:   flatten(e.Subject, " "),
-		Organizer: e.Organizer.EmailAddress.Name,
-		Location:  flatten(e.Location.DisplayName, ", "),
-		Start:     e.Start.time(),
-		End:       e.End.time(),
-		IsOnline:  e.IsOnlineMeeting,
-		IsAllDay:  e.IsAllDay,
-		JoinURL:   e.OnlineMeeting.JoinURL,
+		ID:             e.ID,
+		OrganizerMail:  e.Organizer.EmailAddress.Address,
+		IsCancelled:    e.IsCancelled,
+		IsOrganizer:    e.IsOrganizer,
+		Response:       e.ResponseStatus.Response,
+		ICalUID:        e.ICalUID,
+		SeriesMasterID: e.SeriesMasterID,
+		Subject:        flatten(e.Subject, " "),
+		Organizer:      e.Organizer.EmailAddress.Name,
+		Location:       flatten(e.Location.DisplayName, ", "),
+		Start:          e.Start.time(),
+		End:            e.End.time(),
+		IsOnline:       e.IsOnlineMeeting,
+		IsAllDay:       e.IsAllDay,
+		JoinURL:        e.OnlineMeeting.JoinURL,
 	}
 }
 
-const eventSelect = "subject,organizer,location,start,end,isOnlineMeeting,isAllDay,isCancelled,responseStatus,onlineMeeting"
-
-// attended reports whether the event is a meeting the user may still go to:
-// at a time of day, not cancelled and not declined.
-func (e calendarEvent) attended() bool {
-	return !e.IsAllDay && !e.IsCancelled && e.ResponseStatus.Response != "declined"
-}
+const eventSelect = "id,iCalUId,seriesMasterId,isOrganizer,subject,organizer,location,start,end,isOnlineMeeting,isAllDay,isCancelled,responseStatus,onlineMeeting"
 
 // coversDate reports whether an all-day meeting takes in the date of day.
 // Graph gives such an event from midnight to midnight UTC of its dates,
@@ -88,36 +101,38 @@ func (m Meeting) coversDate(day time.Time) bool {
 	return !m.Start.After(date) && m.End.After(date)
 }
 
+// eventsBetween returns the calendar's events that touch the time from start to
+// end, ordered by when they start.
+func (g *GraphClient) eventsBetween(start, end time.Time) ([]calendarEvent, error) {
+	data, err := g.get("/me/calendarView", url.Values{
+		"startDateTime": {start.UTC().Format(time.RFC3339)},
+		"endDateTime":   {end.UTC().Format(time.RFC3339)},
+		"$orderby":      {"start/dateTime"},
+		"$top":          {"100"},
+		"$select":       {eventSelect},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Value []calendarEvent `json:"value"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	return result.Value, nil
+}
+
 // NextMeeting returns the first meeting in the next 24 hours, one under way
 // included, that the user may still go to, or nil.
 func (g *GraphClient) NextMeeting() (*Meeting, error) {
 	now := time.Now()
-	endOfDay := now.Add(24 * time.Hour)
-
-	query := url.Values{
-		"startDateTime": {now.UTC().Format(time.RFC3339)},
-		"endDateTime":   {endOfDay.UTC().Format(time.RFC3339)},
-		"$top":          {"25"},
-		"$orderby":      {"start/dateTime"},
-		"$select":       {eventSelect},
-	}
-
-	data, err := g.get("/me/calendarView", query)
+	events, err := g.eventsBetween(now, now.Add(24*time.Hour))
 	if err != nil {
 		return nil, err
 	}
-
-	var result struct {
-		Value []calendarEvent `json:"value"`
-	}
-
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, err
-	}
-
-	for _, e := range result.Value {
-		if e.attended() {
-			m := e.toMeeting()
+	for _, e := range events {
+		if m := e.toMeeting(); m.attended() {
 			return &m, nil
 		}
 	}
@@ -126,37 +141,17 @@ func (g *GraphClient) NextMeeting() (*Meeting, error) {
 
 // TodaysMeetings returns every event on the user's calendar between local
 // midnight today and local midnight tomorrow, ordered by start time. An
-// all-day event is included on its own dates only. Past,
-// current, and upcoming events are all included — the caller decides how to
-// style them.
+// all-day event is included on its own dates only. Past, current, and upcoming
+// events are all included; the caller decides how to style them.
 func (g *GraphClient) TodaysMeetings() ([]Meeting, error) {
 	now := time.Now()
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-	end := start.Add(24 * time.Hour)
-
-	query := url.Values{
-		"startDateTime": {start.UTC().Format(time.RFC3339)},
-		"endDateTime":   {end.UTC().Format(time.RFC3339)},
-		"$orderby":      {"start/dateTime"},
-		"$top":          {"100"},
-		"$select":       {eventSelect},
-	}
-
-	data, err := g.get("/me/calendarView", query)
+	events, err := g.eventsBetween(start, start.AddDate(0, 0, 1))
 	if err != nil {
 		return nil, err
 	}
-
-	var result struct {
-		Value []calendarEvent `json:"value"`
-	}
-
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, err
-	}
-
-	meetings := make([]Meeting, 0, len(result.Value))
-	for _, e := range result.Value {
+	meetings := make([]Meeting, 0, len(events))
+	for _, e := range events {
 		m := e.toMeeting()
 		if m.IsAllDay && !m.coversDate(now) {
 			continue

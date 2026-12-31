@@ -24,7 +24,6 @@ func getScopes(cfg Config) []string {
 		"User.Read",
 		"Mail.ReadWrite",
 		"Mail.Send",
-		"Calendars.Read",
 		"People.Read",
 		"Presence.ReadWrite",
 		"offline_access",
@@ -33,8 +32,13 @@ func getScopes(cfg Config) []string {
 		s = append(s, "Chat.ReadWrite")
 		s = append(s, "Chat.Create")
 	}
+	if cfg.EnableRSVP {
+		s = append(s, rsvpPermission)
+	} else {
+		s = append(s, "Calendars.Read")
+	}
 	if cfg.EnableOOO {
-		s = append(s, "MailboxSettings.ReadWrite")
+		s = append(s, oooPermission)
 	}
 	return s
 }

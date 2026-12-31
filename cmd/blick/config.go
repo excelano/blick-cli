@@ -17,6 +17,9 @@ type Config struct {
 	// EnableOOO asks for the permission the ooo verb needs, which blick does
 	// not request otherwise.
 	EnableOOO bool `json:"enable_ooo"`
+	// EnableRSVP asks for the permission to answer meetings, in place of the
+	// one that only reads the calendar.
+	EnableRSVP bool `json:"enable_rsvp"`
 }
 
 // configDir returns the directory where blick keeps its config and token

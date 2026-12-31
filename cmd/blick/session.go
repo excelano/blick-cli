@@ -15,7 +15,9 @@ type session struct {
 	client *GraphClient
 	cfg    Config
 	items  []Item
-	undos  []undoEntry
+	// meetings are today's as last listed, numbered m1, m2 and on; nil before.
+	meetings []Meeting
+	undos    []undoEntry
 	// moved has the new ID of each message moved, under the one it retired,
 	// so an undo that began before a refresh still finds its message.
 	moved map[string]string
@@ -54,6 +56,14 @@ func (s *session) run(fields []string) (string, error, bool) {
 		message, err = s.thread(args)
 	case "copy":
 		message, err = s.copyItem(args)
+	case "today", "t":
+		message, err = s.today(args)
+	case "conflicts":
+		message, err = s.conflicts(args)
+	case "accept", "tentative", "decline":
+		message, err = s.answer(fields[0], args)
+	case "late":
+		message, err = s.late(args)
 	case "undo":
 		message, err = s.undo(args)
 	default:

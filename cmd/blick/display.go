@@ -371,7 +371,10 @@ func renderFullHelp() {
 		{"", "drafts", "List messages kept when a send failed (resume/delete <id>)"},
 		{"r", "refresh", "Reload the dashboard"},
 		{"", "mail all", "Reload it with every unread email listed"},
-		{"t", "today", "Show today's calendar"},
+		{"t", "today", "Show today's calendar, its meetings numbered m1, m2 and on"},
+		{"", "conflicts", "List the meetings today that overlap"},
+		{"", "accept N or mN", "Answer an invitation or a meeting (or: tentative, decline)"},
+		{"", "late mN", "Tell a meeting's organizer you are running late"},
 		{"j", "join", "Open the current or next online meeting in the browser"},
 		{"p", "presence [state] [30m]", "Set Teams presence (available/busy/dnd/brb/away/offline)"},
 		{"", "dnd [30m]", "Set Do Not Disturb, for a time if one is given"},
@@ -390,72 +393,69 @@ func renderFullHelp() {
 	fmt.Println()
 }
 
-func renderToday(events []Meeting) {
-	fmt.Println()
-	today := time.Now().Local()
-	fmt.Printf("  %s%s%s\n\n", bold, today.Format("Monday, January 2, 2006"), reset)
-
-	if len(events) == 0 {
-		fmt.Printf("  %sNo meetings today%s\n\n", dim, reset)
-		return
-	}
-
-	var allDay, timed []Meeting
-	for _, e := range events {
-		if e.IsAllDay {
-			allDay = append(allDay, e)
-		} else {
-			timed = append(timed, e)
-		}
-	}
-
-	for _, e := range allDay {
-		fmt.Printf("    %sall day%s              %s\n", dim, reset, e.Subject)
-	}
-
+// todayText lays out today's meetings, given in the order inOrder puts them,
+// with their numbers where a verb can use them.
+func todayText(meetings []Meeting, numbered bool) string {
+	var out strings.Builder
 	now := time.Now()
-	var totalDuration time.Duration
+	fmt.Fprintf(&out, "\n%s%s%s\n\n", bold, now.Format("Monday, January 2, 2006"), reset)
+	if len(meetings) == 0 {
+		fmt.Fprintf(&out, "%sNo meetings today%s\n", dim, reset)
+		return out.String()
+	}
 
-	for _, e := range timed {
-		startStr := e.Start.Local().Format("3:04 PM")
-		endStr := e.End.Local().Format("3:04 PM")
-		timeRange := fmt.Sprintf("%8s – %-8s", startStr, endStr)
-
-		subject := e.Subject
-		var style string
+	conflicted := map[int]bool{}
+	for _, pair := range conflicts(meetings) {
+		conflicted[pair[0]], conflicted[pair[1]] = true, true
+	}
+	var scheduled time.Duration
+	for i, m := range meetings {
+		number := ""
+		if numbered {
+			number = fmt.Sprintf("%s%4s%s", cyan, fmt.Sprintf("m%d", i+1), reset)
+		}
+		subject := m.Subject
 		switch {
-		case e.End.Before(now):
+		case m.IsCancelled:
+			subject += " · cancelled"
+		case m.Response == "declined":
+			subject += " · declined"
+		}
+		if m.IsAllDay {
+			fmt.Fprintf(&out, "%s  %s%-19s%s  %s\n", number, dim, "all day", reset, subject)
+			continue
+		}
+		if m.attended() {
+			scheduled += m.End.Sub(m.Start)
+		}
+
+		style := ""
+		switch {
+		case m.End.Before(now) || !m.attended():
 			style = dim
-		case e.Start.Before(now) || e.Start.Equal(now):
+		case !m.Start.After(now):
 			style = bold
-			subject = subject + " · now"
+			subject += " · now"
 		}
-
-		loc := ""
-		if e.IsOnline {
-			loc = "Online"
-		} else if e.Location != "" {
-			loc = e.Location
+		where := m.Location
+		if m.IsOnline {
+			where = "Online"
 		}
-
-		line := fmt.Sprintf("    %-19s  %-30s  %s", timeRange, subject, loc)
-		line = strings.TrimRight(line, " ")
-
-		if style != "" {
-			fmt.Printf("%s%s%s\n", style, line, reset)
-		} else {
-			fmt.Println(line)
+		times := fmt.Sprintf("%8s – %-8s", m.Start.Local().Format("3:04 PM"), m.End.Local().Format("3:04 PM"))
+		line := strings.TrimRight(fmt.Sprintf("  %-19s  %-30s  %s", times, subject, where), " ")
+		fmt.Fprintf(&out, "%s%s%s%s", number, style, line, reset)
+		if conflicted[i] {
+			fmt.Fprintf(&out, "  %s⚠ overlaps%s", yellow, reset)
 		}
-
-		totalDuration += e.End.Sub(e.Start)
+		out.WriteString("\n")
 	}
 
 	noun := "events"
-	if len(events) == 1 {
+	if len(meetings) == 1 {
 		noun = "event"
 	}
-	fmt.Printf("\n  %s%d %s · %s scheduled%s\n\n",
-		dim, len(events), noun, formatDuration(totalDuration), reset)
+	fmt.Fprintf(&out, "\n%s%d %s · %s scheduled%s\n", dim, len(meetings), noun, formatDuration(scheduled), reset)
+	return out.String()
 }
 
 func formatDuration(d time.Duration) string {

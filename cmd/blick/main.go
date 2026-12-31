@@ -45,6 +45,7 @@ func main() {
 		fmt.Println()
 		fmt.Println("Commands:")
 		fmt.Println("  today                          Show today's calendar and exit")
+		fmt.Println("  conflicts                      List the meetings today that overlap")
 		fmt.Println("  inbox [days]                   Show today's chats & emails, read included (days back)")
 		fmt.Println("  search [--from|--subject|--text|words]  Search mail (KQL); prints matches")
 		fmt.Println("  join                           Open the current or next online meeting")
@@ -124,8 +125,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	if len(os.Args) > 1 && os.Args[1] == "today" {
-		showToday(client)
+	if len(os.Args) > 1 && (os.Args[1] == "today" || os.Args[1] == "conflicts") {
+		meetings, err := client.TodaysMeetings()
+		if err != nil {
+			shellReport("", err)
+		}
+		if os.Args[1] == "today" {
+			replReport(todayText(inOrder(meetings), false), nil)
+		} else {
+			replReport(conflictsText(inOrder(meetings), false), nil)
+		}
 		return
 	}
 
@@ -285,9 +294,6 @@ func main() {
 		case "help":
 			renderFullHelp()
 
-		case "today":
-			showToday(client)
-
 		case "join":
 			replJoin(client)
 
@@ -370,7 +376,6 @@ func replReport(message string, err error) {
 //	x, exit           -> ("exit",   -1)
 //	q, quit           -> ("quit",   -1)
 //	h, help           -> ("help",   -1)
-//	t, today          -> ("today",  -1)
 func parseCommand(input string) (string, int) {
 	fields := strings.Fields(input)
 	if len(fields) == 0 {
@@ -421,8 +426,6 @@ func parseCommand(input string) (string, int) {
 		return "exit", -1
 	case "h":
 		return "help", -1
-	case "t":
-		return "today", -1
 	case "j":
 		return "join", -1
 	case "r":
@@ -458,20 +461,11 @@ func parseCommand(input string) (string, int) {
 			return "view-full", num
 		}
 		return first, num
-	case "today", "refresh", "exit", "help", "quit", "join":
+	case "refresh", "exit", "help", "quit", "join":
 		return first, -1
 	}
 
 	return "unknown", -1
-}
-
-func showToday(client *GraphClient) {
-	events, err := client.TodaysMeetings()
-	if err != nil {
-		fmt.Printf("  %sError: %v%s\n", red, err, reset)
-		return
-	}
-	renderToday(events)
 }
 
 // dashboardData is one fetch of what the dashboard shows. presence is nil
