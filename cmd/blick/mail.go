@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -334,14 +335,19 @@ func (g *GraphClient) MarkEmailUnread(id string) error {
 	return g.patch(fmt.Sprintf("/me/messages/%s", id), map[string]bool{"isRead": false})
 }
 
+// typedHTML is text the user typed as the HTML Graph takes for a comment or a
+// chat message: what looks like markup stays text, and newlines are kept.
+func typedHTML(text string) string {
+	return strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
+}
+
 // ReplyAllToEmail posts a reply-all to the message. Graph's /replyAll
 // self-degrades to reply-to-sender when the original has no other
 // recipients, so this is safe to use unconditionally — matches the iOS
 // Blick app's "reply defaults to reply-all" behavior.
 func (g *GraphClient) ReplyAllToEmail(id, comment string) error {
-	html := strings.ReplaceAll(comment, "\n", "<br>")
 	body := map[string]interface{}{
-		"comment": html + "<br><br>",
+		"comment": typedHTML(comment) + "<br><br>",
 	}
 	_, err := g.post(fmt.Sprintf("/me/messages/%s/replyAll", id), body)
 	return err
@@ -349,9 +355,8 @@ func (g *GraphClient) ReplyAllToEmail(id, comment string) error {
 
 // ForwardEmail forwards the message to the given addresses with an optional
 // comment. Graph builds the "Fwd:" subject and quotes the original body
-// server-side via /forward, so we send only the recipients and the comment —
-// newlines mapped to <br> to match the HTML the original body renders as,
-// same as ReplyAllToEmail. An empty comment forwards with no added note.
+// server-side via /forward, so we send only the recipients and the comment.
+// An empty comment forwards with no added note.
 func (g *GraphClient) ForwardEmail(id, comment string, to []string) error {
 	if len(to) == 0 {
 		return fmt.Errorf("no recipients")
@@ -360,7 +365,7 @@ func (g *GraphClient) ForwardEmail(id, comment string, to []string) error {
 		"toRecipients": recipientList(to),
 	}
 	if comment != "" {
-		body["comment"] = strings.ReplaceAll(comment, "\n", "<br>")
+		body["comment"] = typedHTML(comment)
 	}
 	_, err := g.post(fmt.Sprintf("/me/messages/%s/forward", id), body)
 	return err

@@ -380,11 +380,10 @@ func (g *GraphClient) CreateGroupChat(recipientUserIDs []string, topic string) (
 }
 
 func (g *GraphClient) SendChatMessage(chatID, text string) error {
-	html := strings.ReplaceAll(text, "\n", "<br>")
 	body := map[string]interface{}{
 		"body": map[string]string{
 			"contentType": "html",
-			"content":     html,
+			"content":     typedHTML(text),
 		},
 	}
 	_, err := g.post(fmt.Sprintf("/me/chats/%s/messages", chatID), body)
