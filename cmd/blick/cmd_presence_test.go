@@ -42,10 +42,10 @@ func TestPresenceLabel(t *testing.T) {
 		in   presenceState
 		want string
 	}{
-		{"activity same as availability", presenceState{"Available", "Available"}, "Available"},
-		{"activity adds info", presenceState{"Busy", "InAMeeting"}, "Busy (InAMeeting)"},
-		{"no activity", presenceState{"Away", ""}, "Away"},
-		{"empty is unknown", presenceState{"", ""}, "unknown"},
+		{"activity same as availability", presenceState{Availability: "Available", Activity: "Available"}, "Available"},
+		{"activity adds info", presenceState{Availability: "Busy", Activity: "InAMeeting"}, "Busy (InAMeeting)"},
+		{"no activity", presenceState{Availability: "Away"}, "Away"},
+		{"empty is unknown", presenceState{}, "unknown"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

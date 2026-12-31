@@ -33,6 +33,9 @@ func getScopes(cfg Config) []string {
 		s = append(s, "Chat.ReadWrite")
 		s = append(s, "Chat.Create")
 	}
+	if cfg.EnableOOO {
+		s = append(s, "MailboxSettings.ReadWrite")
+	}
 	return s
 }
 

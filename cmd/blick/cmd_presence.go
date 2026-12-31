@@ -1,15 +1,24 @@
+// Author: David M. Anderson
+// Built with AI assistance (Claude, Anthropic)
+
 package main
 
 import (
 	"fmt"
-	"os"
 	"strings"
+	"time"
 )
 
-// presenceExpiration bounds how long a manually set presence holds before
-// Graph reverts it — long enough to cover a workday, short enough that a
-// forgotten "dnd" clears itself by evening. ISO 8601 duration.
-const presenceExpiration = "PT8H"
+// presenceHold is how long a presence set without a duration holds before
+// Graph reverts it: long enough to cover a workday, short enough that a
+// forgotten "dnd" clears itself by evening. Graph takes a session of 5 minutes
+// to 4 hours, so sessionHoldMax caps the session behind a longer one.
+const (
+	presenceHold   = 8 * time.Hour
+	holdMin        = 5 * time.Minute
+	holdMax        = 24 * time.Hour
+	sessionHoldMax = 4 * time.Hour
+)
 
 // presenceOption maps a blick presence keyword to the Graph availability +
 // activity pair it writes. Order here is the order shown in usage and errors.
@@ -74,109 +83,104 @@ func presenceLabel(p presenceState) string {
 	return p.Availability
 }
 
-// presenceSessionExpiration is how long the registered presence session lasts.
-// Preferred presence only shows while a session exists, so this bounds how long
-// a manually set status holds with no Teams client running. Re-run the command
-// (or launch blick) to refresh it. Kept within setPresence's accepted range;
-// verify the maximum against a live tenant.
-const presenceSessionExpiration = "PT4H"
+// parseHold reads how long a presence should hold, as in 30m, 1h or 1h30m.
+func parseHold(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil || d < holdMin || d > holdMax {
+		return 0, fmt.Errorf("not a duration from 5m to 24h: %q (try 30m or 1h30m)", s)
+	}
+	return d.Round(time.Minute), nil
+}
 
-// presenceScopeHint tells the user how to recover from a missing-scope 403 —
-// which an existing token predating the always-on Presence.ReadWrite scope
-// will hit, since OAuth refresh doesn't re-request scopes.
-const presenceScopeHint = "This usually means the Presence.ReadWrite permission isn't on your token yet. Run `blick logout`, then re-run to grant it."
+// iso8601 is a duration in whole minutes the way Graph takes one.
+func iso8601(d time.Duration) string {
+	return fmt.Sprintf("PT%dM", int(d.Minutes()))
+}
 
-// setPresenceState applies a manual presence: the preferred override (durable,
-// the primary set) plus — for the online states — a session so the status
-// shows even with no Teams client signed in. Offline is preferred-only, since
-// appearing offline means having no active session. A session failure is
-// non-fatal: preferred presence still applies whenever a Teams client is
-// signed in, so it comes back as a warning, not an error.
-func setPresenceState(client *GraphClient, opt presenceOption) (warning string, err error) {
-	if err := client.setUserPreferredPresence(opt.availability, opt.activity, presenceExpiration); err != nil {
-		return "", err
+// permissionHint adds to a 403 how to grant the permission it is missing. A
+// token from before blick asked for a permission does not gain it on refresh.
+func permissionHint(err error, permission string) error {
+	if err == nil || !strings.Contains(err.Error(), "returned 403") {
+		return err
+	}
+	return fmt.Errorf("%w\nThis usually means your sign-in lacks the %s permission. Run `blick logout`, then blick again to grant it", err, permission)
+}
+
+// setPresence applies `<state> [duration]` and answers what to tell the user.
+// The preferred presence is the lasting override the Teams status picker
+// writes, and shows only while a session exists, so every state but offline
+// also registers one. A session that fails is a note rather than an error: the
+// status still shows wherever a Teams client is signed in.
+func setPresence(client *GraphClient, args []string) (string, error) {
+	if len(args) == 0 || len(args) > 2 {
+		return "", fmt.Errorf("usage: presence [%s] [30m]", presenceKeys())
+	}
+	opt, ok := lookupPresence(strings.ToLower(args[0]))
+	if !ok {
+		return "", fmt.Errorf("unknown presence %q; choose one of: %s", args[0], presenceKeys())
+	}
+	hold, message := presenceHold, fmt.Sprintf("Presence set to %s.", opt.key)
+	if len(args) == 2 {
+		var err error
+		if hold, err = parseHold(args[1]); err != nil {
+			return "", err
+		}
+		message = fmt.Sprintf("Presence set to %s for %s.", opt.key, formatDuration(hold))
+	}
+	if err := client.setUserPreferredPresence(opt.availability, opt.activity, iso8601(hold)); err != nil {
+		return "", permissionHint(err, "Presence.ReadWrite")
 	}
 	if opt.availability != "Offline" {
-		if serr := client.setPresenceSession(client.clientID, opt.availability, opt.activity, presenceSessionExpiration); serr != nil {
-			return fmt.Sprintf("status set, but registering a presence session failed (%v) — it may not show unless a Teams client is signed in", serr), nil
+		session := iso8601(min(hold, sessionHoldMax))
+		if err := client.setPresenceSession(client.clientID, opt.availability, opt.activity, session); err != nil {
+			message += fmt.Sprintf(" It may not show unless a Teams client is signed in: %v", err)
 		}
 	}
-	return "", nil
+	return message, nil
 }
 
-// isPresenceScopeError reports whether err is a Graph 403, i.e. the permission
-// isn't granted, so the caller can point the user at re-authentication.
-func isPresenceScopeError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "returned 403")
+// runPresence handles `presence [state] [duration]`, which reports the current
+// presence when given nothing.
+func runPresence(client *GraphClient, args []string) (string, error) {
+	if len(args) > 0 {
+		return setPresence(client, args)
+	}
+	p, err := client.getPresence()
+	if err != nil {
+		return "", permissionHint(err, "Presence.ReadWrite")
+	}
+	return "Presence: " + presenceLabel(p), nil
 }
 
-// runPresence handles the one-shot `blick presence [state]`. With no state it
-// reports the current presence (the no-arg-reports-state convention); with a
-// state it sets it. Bad input exits non-zero.
-func runPresence(client *GraphClient, args []string) {
-	if len(args) == 0 {
+// runStatus handles `status`, `status set <message>` and `status clear`, the
+// Teams status message.
+func runStatus(client *GraphClient, args []string) (string, error) {
+	switch {
+	case len(args) == 0:
 		p, err := client.getPresence()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			return "", permissionHint(err, "Presence.ReadWrite")
 		}
-		fmt.Printf("Presence: %s\n", presenceLabel(p))
-		return
-	}
-	if len(args) > 1 {
-		fmt.Fprintf(os.Stderr, "Usage: blick presence [%s]\n", presenceKeys())
-		os.Exit(1)
-	}
-	opt, ok := lookupPresence(strings.ToLower(args[0]))
-	if !ok {
-		fmt.Fprintf(os.Stderr, "Unknown presence %q. Choose one of: %s\n", args[0], presenceKeys())
-		os.Exit(1)
-	}
-	warn, err := setPresenceState(client, opt)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		if isPresenceScopeError(err) {
-			fmt.Fprintln(os.Stderr, presenceScopeHint)
+		if p.statusMessage() == "" {
+			return "No status message is set.", nil
 		}
-		os.Exit(1)
+		return "Status message: " + p.statusMessage(), nil
+	case len(args) == 1 && args[0] == "clear":
+		return "Status message cleared.", permissionHint(client.setStatusMessage(""), "Presence.ReadWrite")
+	case args[0] == "set":
+		if text := unquote(strings.Join(args[1:], " ")); text != "" {
+			return "Status message set: " + text, permissionHint(client.setStatusMessage(text), "Presence.ReadWrite")
+		}
 	}
-	if warn != "" {
-		fmt.Fprintf(os.Stderr, "Note: %s\n", warn)
-	}
-	fmt.Printf("Presence set to %s.\n", opt.key)
+	return "", fmt.Errorf("usage: status [set <message> | clear]")
 }
 
-// replPresence is the REPL-side `presence`/`p [state]`, matching runPresence
-// but printing in the dashboard style instead of exiting.
-func replPresence(client *GraphClient, args []string) {
-	if len(args) == 0 {
-		p, err := client.getPresence()
-		if err != nil {
-			fmt.Printf("  %sError: %v%s\n", red, err, reset)
-			return
-		}
-		fmt.Printf("  %sPresence:%s %s\n", bold, reset, presenceLabel(p))
-		return
+// unquote takes off the quotes a user puts around a phrase at blick's own
+// prompt, which has no shell to do it.
+func unquote(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
-	if len(args) > 1 {
-		fmt.Printf("  Usage: %spresence [%s]%s\n", cyan, presenceKeys(), reset)
-		return
-	}
-	opt, ok := lookupPresence(strings.ToLower(args[0]))
-	if !ok {
-		fmt.Printf("  %sUnknown presence %q. Choose one of: %s%s\n", red, args[0], presenceKeys(), reset)
-		return
-	}
-	warn, err := setPresenceState(client, opt)
-	if err != nil {
-		fmt.Printf("  %sError: %v%s\n", red, err, reset)
-		if isPresenceScopeError(err) {
-			fmt.Printf("  %s%s%s\n", dim, presenceScopeHint, reset)
-		}
-		return
-	}
-	if warn != "" {
-		fmt.Printf("  %s(%s)%s\n", dim, warn, reset)
-	}
-	fmt.Printf("  %sPresence set to %s.%s\n", green, opt.key, reset)
+	return s
 }

@@ -48,7 +48,10 @@ func main() {
 		fmt.Println("  inbox [days]                   Show today's chats & emails, read included (days back)")
 		fmt.Println("  search [--from|--subject|--text|words]  Search mail (KQL); prints matches")
 		fmt.Println("  join                           Open the current or next online meeting")
-		fmt.Println("  presence [state]               Set Teams presence (available/busy/dnd/brb/away/offline)")
+		fmt.Println("  presence [state] [30m]         Set Teams presence (available/busy/dnd/brb/away/offline)")
+		fmt.Println("  dnd [30m]                      Set Do Not Disturb, for a time if one is given")
+		fmt.Println("  status [set <text>|clear]      Show, set or clear the Teams status message")
+		fmt.Println("  ooo [on|off]                   Show or switch Outlook's automatic replies (needs \"enable_ooo\")")
 		fmt.Println("  contacts ...                   Manage the address book (list, add, remove, show, edit, seed)")
 		fmt.Println("  email <contact> [--subject]    Compose and send a message (--cc, --bcc, --attach)")
 		fmt.Println("  drafts [resume|delete <id>]    List messages kept when a send failed, or take one up again")
@@ -136,9 +139,11 @@ func main() {
 		return
 	}
 
-	if len(os.Args) > 1 && os.Args[1] == "presence" {
-		runPresence(client, os.Args[2:])
-		return
+	if len(os.Args) > 1 {
+		if message, err, ok := runVerb(client, cfg, os.Args[1:]); ok {
+			shellReport(message, err)
+			return
+		}
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "search" {
@@ -226,8 +231,8 @@ func main() {
 			replForward(client, items, fields[1:])
 			continue
 		}
-		if len(fields) > 0 && (fields[0] == "presence" || fields[0] == "p") {
-			replPresence(client, fields[1:])
+		if message, err, ok := runVerb(client, cfg, fields); ok {
+			replReport(message, err)
 			continue
 		}
 		if len(fields) > 0 && (fields[0] == "inbox" || fields[0] == "i") {
@@ -313,6 +318,44 @@ func main() {
 			fmt.Printf("  Unknown command. Type %sh%s for help.\n", cyan, reset)
 		}
 	}
+}
+
+// runVerb runs a verb that works the same from the shell and at the prompt. It
+// answers what to tell the user, and false for a verb that is not one of them.
+func runVerb(client *GraphClient, cfg Config, fields []string) (string, error, bool) {
+	var message string
+	var err error
+	switch args := fields[1:]; fields[0] {
+	case "presence", "p":
+		message, err = runPresence(client, args)
+	case "dnd":
+		message, err = setPresence(client, append([]string{"dnd"}, args...))
+	case "status":
+		message, err = runStatus(client, args)
+	case "ooo":
+		message, err = runOOO(client, cfg, args)
+	default:
+		return "", nil, false
+	}
+	return message, err, true
+}
+
+// shellReport prints what a verb answered and exits non-zero on an error.
+func shellReport(message string, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(message)
+}
+
+// replReport prints what a verb answered in the dashboard's style.
+func replReport(message string, err error) {
+	if err != nil {
+		fmt.Printf("  %s%s%s\n", red, strings.ReplaceAll(err.Error(), "\n", "\n  "), reset)
+		return
+	}
+	fmt.Printf("  %s\n", strings.ReplaceAll(message, "\n", "\n  "))
 }
 
 // parseCommand normalizes REPL input into a (command, item-number) pair.

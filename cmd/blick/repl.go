@@ -45,7 +45,7 @@ var replVerbs = []string{
 	"refresh", "r",
 	"today", "t",
 	"join", "j",
-	"presence", "p",
+	"presence", "p", "dnd", "status set", "status clear", "ooo on", "ooo off",
 	"exit", "x",
 	"help", "h",
 	"quit", "q",

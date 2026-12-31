@@ -153,7 +153,11 @@ func renderDashboard(d dashboardData, enableTeams bool) {
 
 	// Presence status line (initial open only; omitted when the fetch failed)
 	if d.presence != nil {
-		fmt.Printf("  %s●%s %s%s%s\n\n", presenceColor(d.presence.Availability), reset, bold, presenceLabel(*d.presence), reset)
+		message := ""
+		if m := d.presence.statusMessage(); m != "" {
+			message = " — " + truncate(m, 60)
+		}
+		fmt.Printf("  %s●%s %s%s%s%s\n\n", presenceColor(d.presence.Availability), reset, bold, presenceLabel(*d.presence), reset, message)
 	}
 
 	// Meeting
@@ -338,7 +342,7 @@ func renderHelp() {
 func renderFullHelp() {
 	fmt.Println()
 	fmt.Printf("  %sCommands:%s\n\n", bold, reset)
-	fmt.Printf("    %s%-8s  %-13s  %s%s\n", dim, "Short", "Long", "What it does", reset)
+	fmt.Printf("    %s%-8s  %-22s  %s%s\n", dim, "Short", "Long", "What it does", reset)
 	rows := []struct{ short, long, desc string }{
 		{"<N>", "view N", "Open the Nth item from the list"},
 		{"<N>f", "view N full", "Open the Nth item with quoted history expanded"},
@@ -356,13 +360,16 @@ func renderFullHelp() {
 		{"", "mail all", "Reload it with every unread email listed"},
 		{"t", "today", "Show today's calendar"},
 		{"j", "join", "Open the current or next online meeting in the browser"},
-		{"p", "presence [state]", "Set Teams presence (available/busy/dnd/brb/away/offline)"},
+		{"p", "presence [state] [30m]", "Set Teams presence (available/busy/dnd/brb/away/offline)"},
+		{"", "dnd [30m]", "Set Do Not Disturb, for a time if one is given"},
+		{"", "status [set ...|clear]", "Show, set or clear the Teams status message"},
+		{"", "ooo [on|off]", "Show or switch Outlook's automatic replies"},
 		{"x", "exit", "Mark all items as read & quit"},
 		{"h", "help", "Show this help"},
 		{"q", "quit", "Quit"},
 	}
 	for _, r := range rows {
-		fmt.Printf("    %s%-8s%s  %s%-13s%s  %s\n",
+		fmt.Printf("    %s%-8s%s  %s%-22s%s  %s\n",
 			cyan, r.short, reset,
 			cyan, r.long, reset,
 			r.desc)

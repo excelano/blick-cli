@@ -14,6 +14,9 @@ type Config struct {
 	ClientID    string `json:"client_id"`
 	TenantID    string `json:"tenant_id"`
 	EnableTeams bool   `json:"enable_teams"`
+	// EnableOOO asks for the permission the ooo verb needs, which blick does
+	// not request otherwise.
+	EnableOOO bool `json:"enable_ooo"`
 }
 
 // configDir returns the directory where blick keeps its config and token

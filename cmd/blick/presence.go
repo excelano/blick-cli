@@ -1,3 +1,6 @@
+// Author: David M. Anderson
+// Built with AI assistance (Claude, Anthropic)
+
 package main
 
 import (
@@ -7,10 +10,24 @@ import (
 type presenceState struct {
 	Availability string `json:"availability"`
 	Activity     string `json:"activity"`
+	Status       *struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	} `json:"statusMessage"`
 }
 
-// getPresence reads the current /me/presence — both the user's effective
-// availability and activity.
+// statusMessage is the Teams status message as one line, empty when none is
+// set.
+func (p presenceState) statusMessage() string {
+	if p.Status == nil {
+		return ""
+	}
+	return flatten(flattenHTML(p.Status.Message.Content), " ")
+}
+
+// getPresence reads the current /me/presence: the user's effective availability
+// and activity, and the Teams status message.
 func (g *GraphClient) getPresence() (presenceState, error) {
 	data, err := g.get("/me/presence", nil)
 	if err != nil {
@@ -57,5 +74,15 @@ func (g *GraphClient) setUserPreferredPresence(availability, activity, expiratio
 		body["expirationDuration"] = expiration
 	}
 	_, err := g.post("/me/presence/setUserPreferredPresence", body)
+	return err
+}
+
+// setStatusMessage sets the Teams status message; an empty one clears it.
+func (g *GraphClient) setStatusMessage(text string) error {
+	_, err := g.post("/me/presence/setStatusMessage", map[string]any{
+		"statusMessage": map[string]any{
+			"message": map[string]string{"content": text, "contentType": "text"},
+		},
+	})
 	return err
 }
