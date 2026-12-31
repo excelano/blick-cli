@@ -33,16 +33,38 @@ type Email struct {
 	ID             string
 	Subject        string
 	From           string
+	FromAddress    string
 	Preview        string
 	Received       time.Time
 	To             []Recipient
 	Cc             []Recipient
 	HasAttachments bool
-	// Junk is set when the message sits in the Junk Email folder. Only search
-	// results can carry it — the list views are Inbox-only by construction —
-	// and the renderers use it to mark the row, keep links inert in the body,
+	IsRead         bool
+	Flagged        bool
+	ConversationID string
+	FolderID       string
+	Classification string // "focused" or "other"
+	// MeetingType is set on a message about a meeting, such as
+	// "meetingRequest" for an invitation, and MeetingStart is when it starts.
+	MeetingType  string
+	MeetingStart time.Time
+	// MailingList is set when the message has a List-Unsubscribe header.
+	MailingList bool
+	// Junk is set when the message sits in the Junk Email folder: a search
+	// result, or a message moved there. The list views are Inbox-only. The
+	// renderers use it to mark the row, keep links inert in the body,
 	// and refuse attachment save/open.
 	Junk bool
+}
+
+// isMeetingNotice reports whether the message is a cancellation or somebody's
+// answer to a meeting. An invitation is not one, since it wants an answer.
+func (e *Email) isMeetingNotice() bool {
+	switch e.MeetingType {
+	case "meetingCancelled", "meetingAccepted", "meetingTentativelyAccepted", "meetingDeclined":
+		return true
+	}
+	return false
 }
 
 // inboxEmailTop caps how many messages the inbox history view pulls in one
@@ -50,10 +72,11 @@ type Email struct {
 // isn't silent.
 const inboxEmailTop = 50
 
-// messageSelect is the shared $select for the message list views — the fields
-// the dashboard and inbox rows render, plus parentFolderId so search can tell
-// a Junk Email hit from an Inbox one.
-const messageSelect = "id,subject,from,toRecipients,ccRecipients,bodyPreview,receivedDateTime,hasAttachments,parentFolderId"
+// messageSelect is the shared $select for the message list views: the fields
+// the rows render and those the verbs pick messages by.
+const messageSelect = "id,subject,from,toRecipients,ccRecipients,bodyPreview,receivedDateTime,hasAttachments,parentFolderId," +
+	"isRead,flag,conversationId,inferenceClassification,internetMessageHeaders," +
+	"microsoft.graph.eventMessage/meetingMessageType,microsoft.graph.eventMessage/startDateTime"
 
 // inboxMessages is the Graph path for the Inbox folder alone. The list views
 // read it rather than /me/messages, which spans every folder in the mailbox:
@@ -74,14 +97,25 @@ const (
 // UnreadEmails returns the newest unread Inbox messages, newest first — the
 // email half of the dashboard.
 func (g *GraphClient) UnreadEmails() ([]Email, error) {
-	return g.unreadEmails(dashboardEmailTop, 0)
+	return g.inboxPage("isRead eq false", dashboardEmailTop, 0)
 }
 
 // AllUnreadEmails returns every unread Inbox message, newest first.
 func (g *GraphClient) AllUnreadEmails() ([]Email, error) {
+	return g.everyEmail("isRead eq false")
+}
+
+// ReadEmailsSince returns every Inbox message received at or after since that
+// has been read, newest first.
+func (g *GraphClient) ReadEmailsSince(since time.Time) ([]Email, error) {
+	return g.everyEmail(fmt.Sprintf("receivedDateTime ge %s and isRead eq true", since.UTC().Format(time.RFC3339)))
+}
+
+// everyEmail reads all the Inbox messages a filter matches, a page at a time.
+func (g *GraphClient) everyEmail(filter string) ([]Email, error) {
 	var all []Email
 	for {
-		page, err := g.unreadEmails(unreadPage, len(all))
+		page, err := g.inboxPage(filter, unreadPage, len(all))
 		if err != nil {
 			return nil, err
 		}
@@ -92,9 +126,9 @@ func (g *GraphClient) AllUnreadEmails() ([]Email, error) {
 	}
 }
 
-func (g *GraphClient) unreadEmails(top, skip int) ([]Email, error) {
+func (g *GraphClient) inboxPage(filter string, top, skip int) ([]Email, error) {
 	query := url.Values{
-		"$filter":  {"isRead eq false"},
+		"$filter":  {filter},
 		"$orderby": {"receivedDateTime desc"},
 		"$top":     {strconv.Itoa(top)},
 		"$select":  {messageSelect},
@@ -222,7 +256,8 @@ func parseEmails(data []byte, junkFolderID string) ([]Email, error) {
 			ID   string `json:"id"`
 			From struct {
 				EmailAddress struct {
-					Name string `json:"name"`
+					Name    string `json:"name"`
+					Address string `json:"address"`
 				} `json:"emailAddress"`
 			} `json:"from"`
 			ToRecipients     []graphRecipient `json:"toRecipients"`
@@ -232,6 +267,17 @@ func parseEmails(data []byte, junkFolderID string) ([]Email, error) {
 			ReceivedDateTime string           `json:"receivedDateTime"`
 			HasAttachments   bool             `json:"hasAttachments"`
 			ParentFolderID   string           `json:"parentFolderId"`
+			IsRead           bool             `json:"isRead"`
+			Flag             struct {
+				FlagStatus string `json:"flagStatus"`
+			} `json:"flag"`
+			ConversationID          string    `json:"conversationId"`
+			InferenceClassification string    `json:"inferenceClassification"`
+			MeetingMessageType      string    `json:"meetingMessageType"`
+			StartDateTime           graphTime `json:"startDateTime"`
+			InternetMessageHeaders  []struct {
+				Name string `json:"name"`
+			} `json:"internetMessageHeaders"`
 		} `json:"value"`
 	}
 
@@ -246,12 +292,25 @@ func parseEmails(data []byte, junkFolderID string) ([]Email, error) {
 			ID:             e.ID,
 			Subject:        e.Subject,
 			From:           e.From.EmailAddress.Name,
+			FromAddress:    e.From.EmailAddress.Address,
 			Preview:        e.BodyPreview,
 			Received:       received,
 			To:             toRecipients(e.ToRecipients),
 			Cc:             toRecipients(e.CcRecipients),
 			HasAttachments: e.HasAttachments,
+			IsRead:         e.IsRead,
+			Flagged:        e.Flag.FlagStatus == "flagged",
+			ConversationID: e.ConversationID,
+			FolderID:       e.ParentFolderID,
+			Classification: e.InferenceClassification,
+			MeetingType:    e.MeetingMessageType,
+			MeetingStart:   e.StartDateTime.time(),
 			Junk:           junkFolderID != "" && e.ParentFolderID == junkFolderID,
+		}
+		for _, h := range e.InternetMessageHeaders {
+			if strings.EqualFold(h.Name, "List-Unsubscribe") {
+				emails[i].MailingList = true
+			}
 		}
 	}
 
@@ -329,10 +388,6 @@ func (g *GraphClient) GetEmailBody(id string, junk bool) (string, error) {
 
 func (g *GraphClient) MarkEmailRead(id string) error {
 	return g.patch(fmt.Sprintf("/me/messages/%s", id), map[string]bool{"isRead": true})
-}
-
-func (g *GraphClient) MarkEmailUnread(id string) error {
-	return g.patch(fmt.Sprintf("/me/messages/%s", id), map[string]bool{"isRead": false})
 }
 
 // typedHTML is text the user typed as the HTML Graph takes for a comment or a

@@ -33,7 +33,10 @@ func (identityPainter) Paint(line []rune, _ int) []rune { return line }
 // deliberately excluded — completion can't usefully suggest live item
 // numbers from the dashboard.
 var replVerbs = []string{
-	"view", "reply", "done", "unmark",
+	"view", "reply", "done", "unmark", "flag", "unflag",
+	"delete", "move", "undo", "thread",
+	"restore mail today", "restore chat today",
+	"copy sender", "copy chat",
 	"mail all",
 	"drafts",
 	"forward",

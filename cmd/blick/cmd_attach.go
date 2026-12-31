@@ -148,7 +148,7 @@ func replAttachOpen(client *GraphClient, items []Item, args []string) {
 
 // junkAttachmentNotice is why save/open refuse on a Junk Email hit. Listing
 // still works; only the paths that put bytes on disk are closed.
-const junkAttachmentNotice = "Item is in Junk Email — attachments are blocked. Move it to the Inbox in Outlook first."
+const junkAttachmentNotice = "Item is in Junk Email — attachments are blocked. `move N inbox` restores them."
 
 // pickAttachment resolves item N to an email, loads its user-facing
 // attachments, and returns the idx-th (1-based). Reports its own errors and

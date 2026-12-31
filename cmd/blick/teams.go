@@ -23,6 +23,9 @@ type ChatMessage struct {
 	From    string
 	Preview string
 	Sent    time.Time
+	WebURL  string
+	IsRead  bool
+	Mine    bool // whether the user sent the last message
 }
 
 // UnreadChats returns chats with an unread last message in the past 24h —
@@ -52,7 +55,7 @@ func (g *GraphClient) ChatsSince(since time.Time) ([]ChatMessage, error) {
 // viewpoint.isHidden so chats the user hid in Teams stay hidden either way.
 func (g *GraphClient) chatsFrom(cutoff time.Time, unreadOnly bool) ([]ChatMessage, error) {
 	query := url.Values{
-		"$select":  {"id,topic,lastMessagePreview,viewpoint"},
+		"$select":  {"id,topic,webUrl,lastMessagePreview,viewpoint"},
 		"$expand":  {"lastMessagePreview"},
 		"$orderby": {"lastMessagePreview/createdDateTime desc"},
 		"$top":     {strconv.Itoa(chatPageSize)},
@@ -71,6 +74,7 @@ func (g *GraphClient) chatsFrom(cutoff time.Time, unreadOnly bool) ([]ChatMessag
 		Value []struct {
 			ID                 string `json:"id"`
 			Topic              string `json:"topic"`
+			WebURL             string `json:"webUrl"`
 			LastMessagePreview *struct {
 				Body struct {
 					Content string `json:"content"`
@@ -119,21 +123,18 @@ func (g *GraphClient) chatsFrom(cutoff time.Time, unreadOnly bool) ([]ChatMessag
 			continue
 		}
 
-		// The real read-state check, dashboard-only. lastMessageReadDateTime
-		// can be "0001-01-01T00:00:00Z" for chats the user has never opened;
-		// the comparison still works because that's older than any real sent
-		// time. We do NOT skip chats where the last message is from the
-		// signed-in user — Teams advances lastMessageReadDateTime on send,
-		// so the viewpoint check already handles that. The inbox view passes
-		// unreadOnly=false to keep read chats too.
-		if unreadOnly {
-			var lastRead time.Time
-			if chat.Viewpoint != nil {
-				lastRead, _ = time.Parse(time.RFC3339Nano, chat.Viewpoint.LastMessageReadDateTime)
-			}
-			if !sent.After(lastRead) {
-				continue
-			}
+		// lastMessageReadDateTime can be "0001-01-01T00:00:00Z" for chats the
+		// user has never opened; the comparison still works because that's
+		// older than any real sent time. A chat whose last message is the
+		// user's own counts as read, since Teams advances
+		// lastMessageReadDateTime on send.
+		var lastRead time.Time
+		if chat.Viewpoint != nil {
+			lastRead, _ = time.Parse(time.RFC3339Nano, chat.Viewpoint.LastMessageReadDateTime)
+		}
+		isRead := !sent.After(lastRead)
+		if unreadOnly && isRead {
+			continue
 		}
 
 		msg := ChatMessage{
@@ -141,6 +142,9 @@ func (g *GraphClient) chatsFrom(cutoff time.Time, unreadOnly bool) ([]ChatMessag
 			From:    chat.LastMessagePreview.From.User.DisplayName,
 			Preview: stripHTML(chat.LastMessagePreview.Body.Content),
 			Sent:    sent,
+			WebURL:  chat.WebURL,
+			IsRead:  isRead,
+			Mine:    chat.LastMessagePreview.From.User.ID == g.userID,
 		}
 
 		if chat.Topic != "" {
@@ -162,14 +166,19 @@ func (g *GraphClient) chatsFrom(cutoff time.Time, unreadOnly bool) ([]ChatMessag
 // unread list immediately. Mirrors the iOS app's markChatRead. Requires
 // Chat.ReadWrite.
 func (g *GraphClient) MarkChatRead(chatID string) error {
-	body := map[string]interface{}{
+	_, err := g.post(fmt.Sprintf("/chats/%s/markChatReadForUser", chatID), g.chatUser())
+	return err
+}
+
+// chatUser is the body that marks a chat read or unread for the signed-in
+// user. Marking one unread without naming a message unmarks its last.
+func (g *GraphClient) chatUser() map[string]any {
+	return map[string]any{
 		"user": map[string]string{
 			"id":       g.userID,
 			"tenantId": g.tenantID,
 		},
 	}
-	_, err := g.post(fmt.Sprintf("/chats/%s/markChatReadForUser", chatID), body)
-	return err
 }
 
 func (g *GraphClient) GetChatMessages(chatID string, count int) ([]ChatMessage, error) {

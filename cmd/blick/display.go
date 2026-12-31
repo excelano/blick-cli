@@ -142,10 +142,11 @@ func truncate(s string, maxLen int) string {
 	// Replace newlines with spaces for single-line display
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "\r", "")
-	if len(s) <= maxLen {
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
-	return s[:maxLen-1] + "…"
+	return string(runes[:maxLen-1]) + "…"
 }
 
 func renderDashboard(d dashboardData, enableTeams bool) {
@@ -312,6 +313,9 @@ func printEmailRows(emails []Email, offset int) {
 		if e.HasAttachments {
 			clip = " 📎"
 		}
+		if e.Flagged {
+			clip += " " + orange + "⚑" + reset
+		}
 		if e.Junk {
 			clip += " " + yellow + "[junk]" + reset
 		}
@@ -348,7 +352,16 @@ func renderFullHelp() {
 		{"<N>f", "view N full", "Open the Nth item with quoted history expanded"},
 		{"<N>r", "reply N", "Reply-all to the Nth item (ed-style editor)"},
 		{"<N>d", "done N", "Mark the Nth item as read"},
-		{"", "unmark N", "Mark the Nth email as unread again"},
+		{"", "unmark N", "Mark the Nth item as unread again"},
+		{"", "flag N, unflag N", "Flag the Nth email for follow-up, or take the flag off"},
+		{"", "done sender N", "Mark a group read; flag, unflag and unmark take these too:"},
+		{"", "", "sender N, subject N, focused, other, notices, lists, external"},
+		{"", "delete N", "Move the Nth email to Deleted Items"},
+		{"", "move N <folder>", "Move the Nth email to a folder"},
+		{"", "undo", "Take back the last mark, flag, move or restore"},
+		{"", "restore mail today", "Mark today's read email unread again (or: chat)"},
+		{"", "thread N", "Show the Nth email's whole conversation"},
+		{"", "copy sender N", "Copy the sender's address, or a chat's link: copy chat N"},
 		{"", "forward N", "Forward the Nth email to new recipients"},
 		{"", "attach N", "List attachments on the Nth item (save/open <#>)"},
 		{"i", "inbox [N]", "Today's chats & emails, read included (N days back)"},

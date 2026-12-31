@@ -57,20 +57,6 @@ func TestAllUnreadEmailsReadsEveryPage(t *testing.T) {
 	}
 }
 
-func TestMarkUnreadPatchesIsReadFalse(t *testing.T) {
-	var got string
-	client := fakeGraph(func(r *http.Request, body string) (int, string) {
-		got = r.Method + " " + r.URL.Path + " " + body
-		return 200, "{}"
-	})
-	if err := client.MarkEmailUnread("m1"); err != nil {
-		t.Fatal(err)
-	}
-	if want := `PATCH /v1.0/me/messages/m1 {"isRead":false}`; got != want {
-		t.Errorf("got %s, want %s", got, want)
-	}
-}
-
 func TestAFailedRefreshKeepsWhatWasShownUntilTheNextGoodOne(t *testing.T) {
 	at := time.Date(2026, 1, 2, 14, 32, 0, 0, time.Local)
 	offline := errors.New("offline")

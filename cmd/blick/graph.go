@@ -27,6 +27,7 @@ type GraphClient struct {
 	tenantID    string
 	clientID    string
 	junkFolder  string // Junk Email folder ID, resolved lazily by junkFolderID
+	folders     []mailFolder
 }
 
 func NewGraphClient(cfg Config, tok *oauth2.Token) (*GraphClient, error) {

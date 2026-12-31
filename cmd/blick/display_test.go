@@ -20,3 +20,11 @@ func TestUnreadEmailsHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateCutsBetweenCharacters(t *testing.T) {
+	for in, want := range map[string]string{"Grüße": "Grüße", "Größenänderung": "Größ…", "🎉🎉🎉🎉🎉🎉": "🎉🎉🎉🎉…", "a\nb": "a b"} {
+		if got := truncate(in, 5); got != want {
+			t.Errorf("truncate(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

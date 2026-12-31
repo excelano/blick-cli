@@ -20,6 +20,22 @@ type Meeting struct {
 	JoinURL   string
 }
 
+// graphTime is a time of day in a named zone, the form Graph gives event times
+// in.
+type graphTime struct {
+	DateTime string `json:"dateTime"`
+	TimeZone string `json:"timeZone"`
+}
+
+func (t graphTime) time() time.Time {
+	loc, err := time.LoadLocation(t.TimeZone)
+	if err != nil {
+		loc = time.Local
+	}
+	parsed, _ := time.ParseInLocation("2006-01-02T15:04:05.0000000", t.DateTime, loc)
+	return parsed
+}
+
 type calendarEvent struct {
 	Subject   string `json:"subject"`
 	Organizer struct {
@@ -30,15 +46,9 @@ type calendarEvent struct {
 	Location struct {
 		DisplayName string `json:"displayName"`
 	} `json:"location"`
-	Start struct {
-		DateTime string `json:"dateTime"`
-		TimeZone string `json:"timeZone"`
-	} `json:"start"`
-	End struct {
-		DateTime string `json:"dateTime"`
-		TimeZone string `json:"timeZone"`
-	} `json:"end"`
-	IsCancelled    bool `json:"isCancelled"`
+	Start          graphTime `json:"start"`
+	End            graphTime `json:"end"`
+	IsCancelled    bool      `json:"isCancelled"`
 	ResponseStatus struct {
 		Response string `json:"response"`
 	} `json:"responseStatus"`
@@ -50,18 +60,12 @@ type calendarEvent struct {
 }
 
 func (e calendarEvent) toMeeting() Meeting {
-	loc, err := time.LoadLocation(e.Start.TimeZone)
-	if err != nil {
-		loc = time.Local
-	}
-	start, _ := time.ParseInLocation("2006-01-02T15:04:05.0000000", e.Start.DateTime, loc)
-	end, _ := time.ParseInLocation("2006-01-02T15:04:05.0000000", e.End.DateTime, loc)
 	return Meeting{
 		Subject:   flatten(e.Subject, " "),
 		Organizer: e.Organizer.EmailAddress.Name,
 		Location:  flatten(e.Location.DisplayName, ", "),
-		Start:     start,
-		End:       end,
+		Start:     e.Start.time(),
+		End:       e.End.time(),
 		IsOnline:  e.IsOnlineMeeting,
 		IsAllDay:  e.IsAllDay,
 		JoinURL:   e.OnlineMeeting.JoinURL,

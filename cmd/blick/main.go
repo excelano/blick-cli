@@ -176,7 +176,8 @@ func main() {
 	}
 
 	var board dashboard
-	items := board.refresh(client, cfg.EnableTeams, dashboardFetch{presence: true})
+	s := &session{client: client, cfg: cfg}
+	s.items = board.refresh(client, cfg.EnableTeams, dashboardFetch{presence: true})
 	renderHelp()
 
 	if err := setupReadline(replHistoryPath(), loadContactKeys()); err != nil {
@@ -224,11 +225,11 @@ func main() {
 			continue
 		}
 		if len(fields) > 0 && fields[0] == "attach" {
-			replAttach(client, items, fields[1:])
+			replAttach(client, s.items, fields[1:])
 			continue
 		}
 		if len(fields) > 0 && fields[0] == "forward" {
-			replForward(client, items, fields[1:])
+			replForward(client, s.items, fields[1:])
 			continue
 		}
 		if message, err, ok := runVerb(client, cfg, fields); ok {
@@ -236,7 +237,7 @@ func main() {
 			continue
 		}
 		if len(fields) > 0 && (fields[0] == "inbox" || fields[0] == "i") {
-			items = replInbox(client, cfg.EnableTeams, fields[1:], items)
+			s.items = replInbox(client, cfg.EnableTeams, fields[1:], s.items)
 			continue
 		}
 		if len(fields) > 0 && fields[0] == "drafts" {
@@ -248,26 +249,37 @@ func main() {
 				fmt.Printf("  Usage: %smail all%s\n", cyan, reset)
 				continue
 			}
-			items = board.refresh(client, cfg.EnableTeams, dashboardFetch{allMail: true})
+			s.items = board.refresh(client, cfg.EnableTeams, dashboardFetch{allMail: true})
 			continue
 		}
 		if len(fields) > 0 && fields[0] == "search" {
-			items = replSearch(client, fields[1:], items)
+			s.items = replSearch(client, fields[1:], s.items)
 			continue
 		}
 
 		cmd, n := parseCommand(input)
+		if cmd == "done" {
+			fields = []string{"done", strconv.Itoa(n)}
+		}
+		if message, err, ok := s.run(fields); ok {
+			replReport(message, err)
+			if s.reload {
+				s.reload = false
+				s.items = board.refresh(client, cfg.EnableTeams, dashboardFetch{})
+			}
+			continue
+		}
 
 		switch cmd {
 		case "quit":
 			return
 
 		case "refresh":
-			items = board.refresh(client, cfg.EnableTeams, dashboardFetch{})
+			s.items = board.refresh(client, cfg.EnableTeams, dashboardFetch{})
 			renderHelp()
 
 		case "exit":
-			markAllRead(client, items)
+			markAllRead(client, s.items)
 			return
 
 		case "help":
@@ -280,39 +292,25 @@ func main() {
 			replJoin(client)
 
 		case "view":
-			if n < 1 || n > len(items) {
+			if n < 1 || n > len(s.items) {
 				fmt.Printf("  Invalid item: %s\n", input)
 				continue
 			}
-			viewItem(client, items[n-1], n, false)
+			viewItem(client, s.items[n-1], n, false)
 
 		case "view-full":
-			if n < 1 || n > len(items) {
+			if n < 1 || n > len(s.items) {
 				fmt.Printf("  Invalid item: %s\n", input)
 				continue
 			}
-			viewItem(client, items[n-1], n, true)
+			viewItem(client, s.items[n-1], n, true)
 
 		case "reply":
-			if n < 1 || n > len(items) {
+			if n < 1 || n > len(s.items) {
 				fmt.Printf("  Invalid item: %s\n", input)
 				continue
 			}
-			replyTo(client, items[n-1])
-
-		case "done":
-			if n < 1 || n > len(items) {
-				fmt.Printf("  Invalid item: %s\n", input)
-				continue
-			}
-			markRead(client, items[n-1])
-
-		case "unmark":
-			if n < 1 || n > len(items) {
-				fmt.Printf("  Invalid item: %s\n", input)
-				continue
-			}
-			markUnread(client, items[n-1])
+			replyTo(client, s.items[n-1])
 
 		default:
 			fmt.Printf("  Unknown command. Type %sh%s for help.\n", cyan, reset)
@@ -446,7 +444,7 @@ func parseCommand(input string) (string, int) {
 	}
 
 	switch first {
-	case "view", "reply", "done", "unmark":
+	case "view", "reply", "done":
 		if len(rest) == 0 {
 			return "unknown", -1
 		}
@@ -554,37 +552,6 @@ func fetchDashboard(client *GraphClient, enableTeams bool, want dashboardFetch) 
 	return d
 }
 
-func markRead(client *GraphClient, item Item) {
-	switch item.Kind {
-	case "email":
-		if err := client.MarkEmailRead(item.Email.ID); err != nil {
-			fmt.Printf("  %sError: %v%s\n", red, err, reset)
-			return
-		}
-		fmt.Printf("  Marked as read: %s\n", truncate(item.Email.Subject, 50))
-	case "chat":
-		if err := client.MarkChatRead(item.Chat.ChatID); err != nil {
-			fmt.Printf("  %sError: %v%s\n", red, err, reset)
-			return
-		}
-		fmt.Printf("  Marked as read: %s\n", truncate(item.Chat.Topic, 50))
-	}
-}
-
-// markUnread undoes markRead for an email. Chats have no equivalent here: the
-// chat API marks one unread only from a given message on.
-func markUnread(client *GraphClient, item Item) {
-	if item.Kind != "email" {
-		fmt.Println("  Only an email can be marked unread.")
-		return
-	}
-	if err := client.MarkEmailUnread(item.Email.ID); err != nil {
-		fmt.Printf("  %sError: %v%s\n", red, err, reset)
-		return
-	}
-	fmt.Printf("  Marked as unread: %s\n", truncate(item.Email.Subject, 50))
-}
-
 func markAllRead(client *GraphClient, items []Item) {
 	if len(items) == 0 {
 		return
@@ -634,7 +601,9 @@ func replyTo(client *GraphClient, item Item) {
 			fmt.Printf("  %sError: %v%s\n", red, err, reset)
 			return
 		}
-		_ = client.MarkEmailRead(item.Email.ID)
+		if client.MarkEmailRead(item.Email.ID) == nil {
+			item.Email.IsRead = true
+		}
 		fmt.Printf("  %sSent & marked as read.%s\n", green, reset)
 	case "chat":
 		if err := client.SendChatMessage(item.Chat.ChatID, text); err != nil {
@@ -647,7 +616,7 @@ func replyTo(client *GraphClient, item Item) {
 
 // junkViewNotice heads the body of a Junk Email hit. Links render as text
 // only and attachments refuse to save or open, so the reader knows why.
-const junkViewNotice = "In Junk Email — links shown as text only, attachments blocked. Move it to the Inbox in Outlook to restore them."
+const junkViewNotice = "In Junk Email — links shown as text only, attachments blocked. `move N inbox` restores them."
 
 func viewItem(client *GraphClient, item Item, index int, showFull bool) {
 	switch item.Kind {
