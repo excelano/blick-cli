@@ -85,7 +85,7 @@ func TestSplitRecipients(t *testing.T) {
 
 func TestSaveDraftCopy(t *testing.T) {
 	withTempHome(t)
-	path, err := saveDraftCopy([]string{"a@example.com", "b@example.com"}, nil, nil, "Subj", "Body text")
+	path, err := saveDraftCopy(draft{To: []string{"a@example.com", "b@example.com"}, Subject: "Subj", Body: "Body text"})
 	if err != nil {
 		t.Fatalf("saveDraftCopy: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestSaveDraftCopy(t *testing.T) {
 
 func TestSaveDraftCopyWithCcBcc(t *testing.T) {
 	withTempHome(t)
-	path, err := saveDraftCopy([]string{"a@example.com"}, []string{"c@example.com"}, []string{"d@example.com"}, "Subj", "Body")
+	path, err := saveDraftCopy(draft{To: []string{"a@example.com"}, Cc: []string{"c@example.com"}, Bcc: []string{"d@example.com"}, Subject: "Subj", Body: "Body"})
 	if err != nil {
 		t.Fatalf("saveDraftCopy: %v", err)
 	}

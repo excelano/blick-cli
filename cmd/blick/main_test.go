@@ -26,6 +26,8 @@ func TestParseCommand(t *testing.T) {
 		{"d 5", "done", 5},
 		{"reply 5", "reply", 5},
 		{"done 5", "done", 5},
+		{"unmark 5", "unmark", 5},
+		{"unmark", "unknown", -1},
 
 		// No-arg verbs
 		{"r", "refresh", -1},

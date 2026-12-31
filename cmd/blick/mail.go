@@ -63,14 +63,43 @@ const messageSelect = "id,subject,from,toRecipients,ccRecipients,bodyPreview,rec
 // deliberately stays on /me/messages (see SearchEmails).
 const inboxMessages = "/me/mailFolders/inbox/messages"
 
-// UnreadEmails returns the unread Inbox messages, newest first — the email
-// half of the dashboard.
+// dashboardEmailTop is how many unread messages the dashboard lists, and
+// unreadPage how many `mail all` asks for at a time.
+const (
+	dashboardEmailTop = 10
+	unreadPage        = 100
+)
+
+// UnreadEmails returns the newest unread Inbox messages, newest first — the
+// email half of the dashboard.
 func (g *GraphClient) UnreadEmails() ([]Email, error) {
+	return g.unreadEmails(dashboardEmailTop, 0)
+}
+
+// AllUnreadEmails returns every unread Inbox message, newest first.
+func (g *GraphClient) AllUnreadEmails() ([]Email, error) {
+	var all []Email
+	for {
+		page, err := g.unreadEmails(unreadPage, len(all))
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if len(page) < unreadPage {
+			return all, nil
+		}
+	}
+}
+
+func (g *GraphClient) unreadEmails(top, skip int) ([]Email, error) {
 	query := url.Values{
 		"$filter":  {"isRead eq false"},
 		"$orderby": {"receivedDateTime desc"},
-		"$top":     {"10"},
+		"$top":     {strconv.Itoa(top)},
 		"$select":  {messageSelect},
+	}
+	if skip > 0 {
+		query.Set("$skip", strconv.Itoa(skip))
 	}
 
 	data, err := g.get(inboxMessages, query)
@@ -282,6 +311,10 @@ func (g *GraphClient) GetEmailBody(id string, junk bool) (string, error) {
 
 func (g *GraphClient) MarkEmailRead(id string) error {
 	return g.patch(fmt.Sprintf("/me/messages/%s", id), map[string]bool{"isRead": true})
+}
+
+func (g *GraphClient) MarkEmailUnread(id string) error {
+	return g.patch(fmt.Sprintf("/me/messages/%s", id), map[string]bool{"isRead": false})
 }
 
 // ReplyAllToEmail posts a reply-all to the message. Graph's /replyAll

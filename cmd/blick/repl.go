@@ -33,7 +33,9 @@ func (identityPainter) Paint(line []rune, _ int) []rune { return line }
 // deliberately excluded — completion can't usefully suggest live item
 // numbers from the dashboard.
 var replVerbs = []string{
-	"view", "reply", "done",
+	"view", "reply", "done", "unmark",
+	"mail all",
+	"drafts",
 	"forward",
 	"attach",
 	"search",
@@ -49,13 +51,22 @@ var replVerbs = []string{
 	"quit", "q",
 }
 
+// replPrompt is the top-level prompt, which says so while the dashboard is
+// from before a refresh that failed.
+func replPrompt(stale bool) string {
+	if stale {
+		return bold + "blick " + red + "[refresh failed]" + reset + bold + "> " + reset
+	}
+	return bold + "blick> " + reset
+}
+
 // setupReadline builds the singleton readline.Instance with the prompt
 // config and pre-builds the body config. contactKeys is snapshotted once
 // at REPL start; later `contacts add` in this session won't show in
 // completion until the next launch — confirmed acceptable.
 func setupReadline(historyPath string, contactKeys []string) error {
 	promptConfig = &readline.Config{
-		Prompt:            bold + "blick> " + reset,
+		Prompt:            replPrompt(false),
 		HistoryFile:       historyPath,
 		HistoryLimit:      1000,
 		HistorySearchFold: true,

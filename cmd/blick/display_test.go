@@ -11,7 +11,7 @@ func TestUnreadEmailsHeader(t *testing.T) {
 		want         string
 	}{
 		{3, 3, "unread emails (3)"},
-		{10, 40, "unread emails (40, showing 10)"},
+		{10, 40, "unread emails (40, showing 10; mail all lists the rest)"},
 		{3, 2, "unread emails (3)"},
 	}
 	for _, tt := range tests {

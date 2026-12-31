@@ -51,6 +51,7 @@ func main() {
 		fmt.Println("  presence [state]               Set Teams presence (available/busy/dnd/brb/away/offline)")
 		fmt.Println("  contacts ...                   Manage the address book (list, add, remove, show, edit, seed)")
 		fmt.Println("  email <contact> [--subject]    Compose and send a message (--cc, --bcc, --attach)")
+		fmt.Println("  drafts [resume|delete <id>]    List messages kept when a send failed, or take one up again")
 		fmt.Println("  chat <contact> [--topic]       Send a Teams chat (group when >1 contact)")
 		fmt.Println("  tray [--autostart yes|no]      Show unread count and next meeting in the desktop tray (Linux)")
 		fmt.Println("  logout                         Clear cached credentials")
@@ -85,6 +86,11 @@ func main() {
 			runContacts(nil, os.Args[2:])
 			return
 		}
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "drafts" && !needsGraphForDrafts(os.Args[2:]) {
+		runDrafts(nil, os.Args[2:])
+		return
 	}
 
 	// The tray runs without a terminal, so it signs in from the cached token
@@ -150,6 +156,11 @@ func main() {
 		return
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "drafts" {
+		runDrafts(client, os.Args[2:])
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "chat" {
 		if !cfg.EnableTeams {
 			fmt.Fprintln(os.Stderr, "Teams is disabled in your config (\"enable_teams\": false). Set it to true and re-authenticate to use chat.")
@@ -159,7 +170,8 @@ func main() {
 		return
 	}
 
-	items := fetchAndDisplay(client, cfg.EnableTeams, true)
+	var board dashboard
+	items := board.refresh(client, cfg.EnableTeams, dashboardFetch{presence: true})
 	renderHelp()
 
 	if err := setupReadline(replHistoryPath(), loadContactKeys()); err != nil {
@@ -167,6 +179,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer rl.Close()
+	board.markPrompt()
 
 	for {
 		line, err := rl.Readline()
@@ -221,6 +234,18 @@ func main() {
 			items = replInbox(client, cfg.EnableTeams, fields[1:], items)
 			continue
 		}
+		if len(fields) > 0 && fields[0] == "drafts" {
+			replDrafts(client, fields[1:])
+			continue
+		}
+		if len(fields) > 0 && fields[0] == "mail" {
+			if len(fields) != 2 || fields[1] != "all" {
+				fmt.Printf("  Usage: %smail all%s\n", cyan, reset)
+				continue
+			}
+			items = board.refresh(client, cfg.EnableTeams, dashboardFetch{allMail: true})
+			continue
+		}
 		if len(fields) > 0 && fields[0] == "search" {
 			items = replSearch(client, fields[1:], items)
 			continue
@@ -233,7 +258,7 @@ func main() {
 			return
 
 		case "refresh":
-			items = fetchAndDisplay(client, cfg.EnableTeams, false)
+			items = board.refresh(client, cfg.EnableTeams, dashboardFetch{})
 			renderHelp()
 
 		case "exit":
@@ -276,6 +301,13 @@ func main() {
 				continue
 			}
 			markRead(client, items[n-1])
+
+		case "unmark":
+			if n < 1 || n > len(items) {
+				fmt.Printf("  Invalid item: %s\n", input)
+				continue
+			}
+			markUnread(client, items[n-1])
 
 		default:
 			fmt.Printf("  Unknown command. Type %sh%s for help.\n", cyan, reset)
@@ -371,7 +403,7 @@ func parseCommand(input string) (string, int) {
 	}
 
 	switch first {
-	case "view", "reply", "done":
+	case "view", "reply", "done", "unmark":
 		if len(rest) == 0 {
 			return "unknown", -1
 		}
@@ -401,14 +433,14 @@ func showToday(client *GraphClient) {
 	renderToday(events)
 }
 
-// dashboardData is one fetch of what the dashboard shows. A failed meeting
-// fetch leaves meeting nil, the same as having no meeting; presence is nil
+// dashboardData is one fetch of what the dashboard shows. presence is nil
 // when it was not asked for or its fetch failed. unreadEmails is the Inbox's
 // whole unread count, of which emails holds the newest few; when the count
 // cannot be read it is the length of emails.
 type dashboardData struct {
 	presence     *presenceState
 	meeting      *Meeting
+	meetingErr   error
 	emails       []Email
 	unreadEmails int
 	emailErr     error
@@ -416,23 +448,31 @@ type dashboardData struct {
 	chatErr      error
 }
 
-// fetchDashboard runs the dashboard's Graph calls concurrently. withPresence
-// adds the current Teams status.
-func fetchDashboard(client *GraphClient, enableTeams, withPresence bool) dashboardData {
+// dashboardFetch is what one fetch adds to the dashboard's usual calls: the
+// current Teams status, and every unread message rather than the newest few.
+type dashboardFetch struct {
+	presence bool
+	allMail  bool
+}
+
+// fetchDashboard runs the dashboard's Graph calls concurrently.
+func fetchDashboard(client *GraphClient, enableTeams bool, want dashboardFetch) dashboardData {
 	var d dashboardData
 	var wg sync.WaitGroup
 	wg.Add(2)
 
 	go func() {
 		defer wg.Done()
-		if m, err := client.NextMeeting(); err == nil {
-			d.meeting = m
-		}
+		d.meeting, d.meetingErr = client.NextMeeting()
 	}()
 
 	go func() {
 		defer wg.Done()
-		d.emails, d.emailErr = client.UnreadEmails()
+		if want.allMail {
+			d.emails, d.emailErr = client.AllUnreadEmails()
+		} else {
+			d.emails, d.emailErr = client.UnreadEmails()
+		}
 	}()
 
 	var unreadCount int
@@ -451,7 +491,7 @@ func fetchDashboard(client *GraphClient, enableTeams, withPresence bool) dashboa
 		}()
 	}
 
-	if withPresence {
+	if want.presence {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -471,26 +511,6 @@ func fetchDashboard(client *GraphClient, enableTeams, withPresence bool) dashboa
 	return d
 }
 
-// fetchAndDisplay loads and renders the dashboard. withPresence fetches and
-// shows the current Teams status line at the top — done on the initial open
-// but skipped on refresh, so re-running the dashboard doesn't keep re-reading
-// presence.
-func fetchAndDisplay(client *GraphClient, enableTeams, withPresence bool) []Item {
-	d := fetchDashboard(client, enableTeams, withPresence)
-	renderDashboard(d, enableTeams)
-
-	// Chats are numbered ahead of emails, matching renderDashboard's order.
-	var items []Item
-	for i := range d.chats {
-		items = append(items, Item{Kind: "chat", Chat: &d.chats[i]})
-	}
-	for i := range d.emails {
-		items = append(items, Item{Kind: "email", Email: &d.emails[i]})
-	}
-
-	return items
-}
-
 func markRead(client *GraphClient, item Item) {
 	switch item.Kind {
 	case "email":
@@ -506,6 +526,20 @@ func markRead(client *GraphClient, item Item) {
 		}
 		fmt.Printf("  Marked as read: %s\n", truncate(item.Chat.Topic, 50))
 	}
+}
+
+// markUnread undoes markRead for an email. Chats have no equivalent here: the
+// chat API marks one unread only from a given message on.
+func markUnread(client *GraphClient, item Item) {
+	if item.Kind != "email" {
+		fmt.Println("  Only an email can be marked unread.")
+		return
+	}
+	if err := client.MarkEmailUnread(item.Email.ID); err != nil {
+		fmt.Printf("  %sError: %v%s\n", red, err, reset)
+		return
+	}
+	fmt.Printf("  Marked as unread: %s\n", truncate(item.Email.Subject, 50))
 }
 
 func markAllRead(client *GraphClient, items []Item) {

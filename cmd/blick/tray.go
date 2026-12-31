@@ -288,7 +288,7 @@ func (p *trayPoller) fetch() trayState {
 		p.client = client
 	}
 
-	d := fetchDashboard(p.client, p.cfg.EnableTeams, false)
+	d := fetchDashboard(p.client, p.cfg.EnableTeams, dashboardFetch{})
 	if err := errors.Join(d.emailErr, d.chatErr); err != nil {
 		p.client = nil
 		return problemState(err)

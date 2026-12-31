@@ -157,7 +157,9 @@ func renderDashboard(d dashboardData, enableTeams bool) {
 	}
 
 	// Meeting
-	if meeting := d.meeting; meeting != nil {
+	if d.meetingErr != nil {
+		fmt.Printf("  📅 %sCould not load the calendar: %v%s\n\n", red, d.meetingErr, reset)
+	} else if meeting := d.meeting; meeting != nil {
 		timeColor := green
 		until := untilTime(meeting.Start)
 		left := time.Until(meeting.Start)
@@ -342,13 +344,16 @@ func renderFullHelp() {
 		{"<N>f", "view N full", "Open the Nth item with quoted history expanded"},
 		{"<N>r", "reply N", "Reply-all to the Nth item (ed-style editor)"},
 		{"<N>d", "done N", "Mark the Nth item as read"},
+		{"", "unmark N", "Mark the Nth email as unread again"},
 		{"", "forward N", "Forward the Nth email to new recipients"},
 		{"", "attach N", "List attachments on the Nth item (save/open <#>)"},
 		{"i", "inbox [N]", "Today's chats & emails, read included (N days back)"},
 		{"", "search ...", "Search mail: --from, --subject, --text, or bare words"},
 		{"e <c>", "email <c>", "Compose a new email (--cc, --bcc, --attach)"},
 		{"c <c>", "chat <c>", "Send a 1:1 or group Teams chat (--topic for group)"},
+		{"", "drafts", "List messages kept when a send failed (resume/delete <id>)"},
 		{"r", "refresh", "Reload the dashboard"},
+		{"", "mail all", "Reload it with every unread email listed"},
 		{"t", "today", "Show today's calendar"},
 		{"j", "join", "Open the current or next online meeting in the browser"},
 		{"p", "presence [state]", "Set Teams presence (available/busy/dnd/brb/away/offline)"},
@@ -449,7 +454,7 @@ func formatDuration(d time.Duration) string {
 // shows fewer than the Inbox holds unread.
 func unreadEmailsHeader(shown, total int) string {
 	if total > shown {
-		return fmt.Sprintf("unread emails (%d, showing %d)", total, shown)
+		return fmt.Sprintf("unread emails (%d, showing %d; mail all lists the rest)", total, shown)
 	}
 	return fmt.Sprintf("unread emails (%d)", shown)
 }

@@ -4,9 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 )
 
 // runEmail handles `blick email <contact...> [--subject "..."]` from the
@@ -55,6 +53,9 @@ type composeArgs struct {
 	Bcc        []string
 	Subject    string
 	Attach     []string
+	// Body is what a resumed draft already says, and Draft the file it is in.
+	Body  string
+	Draft string
 }
 
 // parseEmailArgs splits compose args into To recipients + Cc/Bcc + subject +
@@ -199,11 +200,22 @@ func composeAndSend(client *GraphClient, ca composeArgs, reader composeReader) e
 		fmt.Printf("  %sSubject:%s %s\n", bold, reset, subject)
 	}
 
-	fmt.Printf("  %s(end with `.` on a line by itself, or Ctrl-C to cancel)%s\n", dim, reset)
+	if ca.Body == "" {
+		fmt.Printf("  %s(end with `.` on a line by itself, or Ctrl-C to cancel)%s\n", dim, reset)
+	} else {
+		fmt.Println()
+		for _, line := range strings.Split(ca.Body, "\n") {
+			fmt.Printf("  %s\n", line)
+		}
+		fmt.Printf("\n  %s(add to it, then `.` on a line by itself to send, or Ctrl-C to cancel)%s\n", dim, reset)
+	}
 	body, ok := reader.readBody()
 	if !ok {
 		fmt.Println("  (cancelled)")
 		return nil
+	}
+	if ca.Body != "" {
+		body = ca.Body + "\n" + body
 	}
 	body = strings.TrimRight(body, " \t\n")
 	if body == "" {
@@ -212,13 +224,17 @@ func composeAndSend(client *GraphClient, ca composeArgs, reader composeReader) e
 	}
 
 	if err := client.SendMail(toAddrs, ccAddrs, bccAddrs, subject, body, attachments); err != nil {
-		path, saveErr := saveDraftCopy(toAddrs, ccAddrs, bccAddrs, subject, body)
+		path, saveErr := saveDraftCopy(draft{
+			To: toAddrs, Cc: ccAddrs, Bcc: bccAddrs, Attach: ca.Attach, Subject: subject, Body: body,
+		})
 		if saveErr == nil {
-			fmt.Fprintf(os.Stderr, "  %sDraft saved to %s%s\n", dim, path, reset)
+			fmt.Fprintf(os.Stderr, "  %sDraft saved to %s; `drafts resume %s` picks it up.%s\n", dim, path, draftID(path), reset)
+			removeResumed(ca.Draft, path)
 		}
 		return err
 	}
 	fmt.Printf("  %sSent.%s\n", green, reset)
+	removeResumed(ca.Draft, "")
 	return nil
 }
 
@@ -283,33 +299,4 @@ func (replComposeReader) readBody() (string, bool) {
 	enterBodyMode()
 	defer exitBodyMode()
 	return readBodyDraft()
-}
-
-// saveDraftCopy writes the unsent draft to ~/.config/blick/drafts/ with
-// a timestamped filename so a transient Graph failure doesn't lose
-// work. Cc/Bcc headers are written only when non-empty. Returns the path
-// written.
-func saveDraftCopy(to, cc, bcc []string, subject, body string) (string, error) {
-	dir := filepath.Join(configDir(), "drafts")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
-	}
-	stamp := time.Now().Format("20060102-150405")
-	name := fmt.Sprintf("%s.eml", stamp)
-	path := filepath.Join(dir, name)
-
-	var h strings.Builder
-	fmt.Fprintf(&h, "To: %s\n", strings.Join(to, ", "))
-	if len(cc) > 0 {
-		fmt.Fprintf(&h, "Cc: %s\n", strings.Join(cc, ", "))
-	}
-	if len(bcc) > 0 {
-		fmt.Fprintf(&h, "Bcc: %s\n", strings.Join(bcc, ", "))
-	}
-	fmt.Fprintf(&h, "Subject: %s\n\n%s\n", subject, body)
-
-	if err := os.WriteFile(path, []byte(h.String()), 0600); err != nil {
-		return "", err
-	}
-	return path, nil
 }

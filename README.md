@@ -150,6 +150,10 @@ blick> x
 
 Each short command has a full-word equivalent: `reply 1`, `done 5`, `refresh`, `exit`, `quit`, `help`, `today`. Type `h` (or `help`) at the prompt for the full reference.
 
+`unmark 5` marks an email unread again after a mistaken `5d`. The dashboard lists the newest 10 unread emails, and `mail all` reloads it with all of them.
+
+When a refresh fails, the dashboard keeps what it last loaded, says what it could not load, and marks the prompt until a refresh succeeds. When a send fails, the message is saved: `drafts` lists what is there, `drafts resume <id>` shows the text so you can add to it and send, and `drafts delete <id>` removes it. All three also work from the shell, as `blick drafts`.
+
 `t` (or `today`) shows the full calendar for the day, with past events dimmed and the current event highlighted:
 
 ```
@@ -172,7 +176,7 @@ The same view is available inside the REPL by typing `today`.
 - `~/.config/blick/config.json`: client ID, tenant ID, and feature flags
 - `~/.config/blick/token.json`: cached OAuth token (auto-created), encrypted at rest where the platform keeps a key that survives a reboot, plaintext at mode 0600 otherwise
 - `~/.config/blick/contacts.json`: address book, encrypted the same way; `blick contacts edit` opens it in `$VISUAL`, or `$EDITOR`, and seals what you save
-- `~/.config/blick/drafts/`: a message saved here if a send fails, plaintext so you can reopen and resend it
+- `~/.config/blick/drafts/`: a message saved here if a send fails, in plaintext, until `drafts resume` sends it or `drafts delete` removes it
 
 See [SECURITY.md](SECURITY.md) for how the encryption works on each platform and what happens where it is not available.
 
