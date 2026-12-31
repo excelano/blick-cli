@@ -51,20 +51,16 @@ func parseSearchArgs(args []string) (searchQuery, error) {
 	return sq, nil
 }
 
-// kqlTerm formats one KQL term. A value with whitespace is phrase-quoted so it
-// stays a single term; an empty prop yields a bare free-text term. The whole
-// KQL string is later wrapped in double quotes for $search, so any backslash
-// or double quote in the value is escaped first — otherwise an inner quote
-// closes the $search string early and corrupts (or breaks) the query.
+// kqlTerm formats one KQL term. A value with whitespace or a colon is
+// phrase-quoted so it stays a single term; an empty prop yields a bare
+// free-text term. KQL has no way to write a double quote inside a phrase, so
+// one in the value counts as a space.
 func kqlTerm(prop, value string) string {
-	value = strings.TrimSpace(value)
+	value = strings.Join(strings.Fields(strings.ReplaceAll(value, `"`, " ")), " ")
 	if value == "" {
 		return ""
 	}
-	phrase := strings.ContainsAny(value, " \t")
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, `"`, `\"`)
-	if phrase {
+	if strings.ContainsAny(value, " :") {
 		value = `"` + value + `"`
 	}
 	if prop == "" {

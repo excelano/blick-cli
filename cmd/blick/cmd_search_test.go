@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -55,9 +58,11 @@ func TestSearchKQL(t *testing.T) {
 		{"from and text", searchQuery{from: "bob", text: []string{"invoice"}}, "from:bob invoice"},
 		{"phrase quoted subject", searchQuery{subject: "quarterly report"}, `subject:"quarterly report"`},
 		{"phrase quoted text", searchQuery{text: []string{"pizza party"}}, `"pizza party"`},
-		{"embedded quote escaped", searchQuery{subject: `say "hi"`}, `subject:"say \"hi\""`},
-		{"embedded quote no whitespace escaped", searchQuery{from: `a"b`}, `from:a\"b`},
-		{"backslash escaped", searchQuery{text: []string{`a\b`}}, `a\\b`},
+		{"embedded quotes dropped", searchQuery{subject: `say "hi"`}, `subject:"say hi"`},
+		{"embedded quote splits words", searchQuery{from: `a"b`}, `from:"a b"`},
+		{"punctuation quoted", searchQuery{subject: "Re:report"}, `subject:"Re:report"`},
+		{"address quoted or not alike", searchQuery{from: "a@example.com"}, "from:a@example.com"},
+		{"only quotes", searchQuery{text: []string{`"`}}, ""},
 		{"all three", searchQuery{from: "bob", subject: "Q3", text: []string{"invoice"}}, "from:bob subject:Q3 invoice"},
 		{"empty", searchQuery{}, ""},
 		{"blank text dropped", searchQuery{text: []string{"  "}}, ""},
@@ -80,5 +85,36 @@ func TestSearchIsEmpty(t *testing.T) {
 	}
 	if (searchQuery{from: "a"}).isEmpty() {
 		t.Error("from:a should not be empty")
+	}
+}
+
+func TestSearchEscapesThePhraseAndReadsJunkToo(t *testing.T) {
+	asked := map[string]string{}
+	client := fakeGraph(func(r *http.Request, _ string) (int, string) {
+		if r.URL.Path == "/v1.0/me/mailFolders/junkemail" {
+			return 200, `{"id":"JUNK"}`
+		}
+		asked[r.URL.Path] = r.URL.Query().Get("$search")
+		if r.URL.Path == "/v1.0/me/messages" {
+			return 200, `{"value":[{"id":"m1","parentFolderId":"INBOX"},{"id":"m2","parentFolderId":"JUNK"}]}`
+		}
+		return 200, `{"value":[{"id":"m2","parentFolderId":"JUNK"},{"id":"m3","parentFolderId":"JUNK"}]}`
+	})
+	found, err := client.SearchEmails(`subject:"weekly report"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `"subject:\"weekly report\""`
+	for _, path := range []string{"/v1.0/me/messages", "/v1.0/me/mailFolders/junkemail/messages"} {
+		if asked[path] != want {
+			t.Errorf("%s was asked %s, want %s", path, asked[path], want)
+		}
+	}
+	var got []string
+	for _, e := range found {
+		got = append(got, fmt.Sprint(e.ID, " ", e.Junk))
+	}
+	if want := []string{"m1 false", "m2 true", "m3 true"}; !slices.Equal(got, want) {
+		t.Errorf("found %q, want %q", got, want)
 	}
 }

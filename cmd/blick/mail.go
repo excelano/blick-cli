@@ -143,17 +143,20 @@ func (g *GraphClient) EmailsSince(since time.Time) ([]Email, error) {
 	return parseEmails(data, "")
 }
 
-// SearchEmails runs a Graph mailbox $search over /me/messages and returns the
-// matches. Unlike the list views this spans every folder on purpose: search is
-// where a legitimate message that landed in Junk gets found and rescued.
-// Graph ranks $search by relevance and forbids $orderby alongside it,
-// so results come back relevance-ordered, not by date. kql is a KQL expression
-// like `from:alice` or a free-text term; it's wrapped in the double quotes
-// $search requires. Capped at searchEmailTop; the caller notes when the cap is
-// hit. Covered by Mail.Read — no extra scope.
+// SearchEmails runs a Graph mailbox $search over /me/messages and Junk Email
+// and returns the matches. Unlike the list views this spans every folder on
+// purpose: search is where a legitimate message that landed in Junk gets found
+// and rescued. Graph's search of /me/messages leaves Junk Email out, so that
+// folder is asked separately and its hits come last. Graph ranks $search by
+// relevance and forbids $orderby alongside it, so results come back
+// relevance-ordered, not by date. kql is a KQL expression like `from:alice` or
+// a free-text term; it goes in the double quotes $search requires, its own
+// quotes escaped. Each half is capped at searchEmailTop; the caller notes when
+// the cap is hit. Covered by Mail.Read — no extra scope.
 func (g *GraphClient) SearchEmails(kql string) ([]Email, error) {
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(kql)
 	query := url.Values{
-		"$search": {`"` + kql + `"`},
+		"$search": {`"` + escaped + `"`},
 		"$top":    {strconv.Itoa(searchEmailTop)},
 		"$select": {messageSelect},
 	}
@@ -162,11 +165,25 @@ func (g *GraphClient) SearchEmails(kql string) ([]Email, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := g.get("/me/messages", query)
-	if err != nil {
-		return nil, err
+	var found []Email
+	seen := map[string]bool{}
+	for _, path := range []string{"/me/messages", "/me/mailFolders/junkemail/messages"} {
+		data, err := g.get(path, query)
+		if err != nil {
+			return nil, err
+		}
+		emails, err := parseEmails(data, junkID)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range emails {
+			if !seen[e.ID] {
+				seen[e.ID] = true
+				found = append(found, e)
+			}
+		}
 	}
-	return parseEmails(data, junkID)
+	return found, nil
 }
 
 // junkFolderID resolves the Junk Email folder's ID, cached for the life of
